@@ -1,6 +1,6 @@
-# buun-llama-cpp
+# xllama.cpp
 
-![buunslamma](buunslamma.png)
+![buunslamma](xllama_banner_orange_v2.png)
 
 > **This is a highly experimental fork of llama.cpp. Use at your own discretion.**
 
