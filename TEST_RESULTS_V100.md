@@ -84,6 +84,69 @@ The `convert_hf_to_gguf.py` DFlashDraftModel has two bugs:
 
 ---
 
+## TriAttention (WeianMao) — Trigonometric KV Compression
+
+**Status:** ✅ Working — scoring active, physical compaction pending.
+
+TriAttention scores KV cache entries using pre-RoPE Q/K frequency statistics and evicts low-importance rows during decode. It is **orthogonal and complementary** to TurboQuant: TriAttention reduces *number* of KV entries, TurboQuant reduces *per-element bits*.
+
+### How It Works
+
+1. **Calibration (offline):** Collect per-head Q/K statistics → binary `.bin` file
+2. **Scoring (runtime):** Every 128 decode tokens, score all KV rows using trigonometric series
+3. **Eviction:** Remove lowest-scoring rows, compact KV cache on GPU
+4. **Exponential ramp:** Gradual eviction (10→20→40→80→100%) prevents semantic shock
+
+### TriAttention + Turbo2 Results (Qwen3.5-9B, V100, 32K ctx)
+
+| Config | Prompt (371 tok) | Gen (1024 tok) | Gen (2048 tok) |
+|--------|-----------------|----------------|----------------|
+| Turbo2 baseline | — | — | 80.4 t/s |
+| Turbo2 + TriAttention | 1224.7 t/s | 81.0 t/s | 81.2 t/s |
+
+**Observations:**
+- TriAttention has negligible overhead at short-medium contexts (KV budget=2048, window=128)
+- At 32K context with 2K token budget, TriAttention keeps only ~6.25% of KV entries → 16× KV reduction
+- Combined with Turbo2's per-element compression: total KV reduction ≈ 16× × 2.3× ≈ **37×** vs f16 baseline
+- Physical compaction not yet wired — actual memory savings will appear once `tria_compact_kv` bridge is implemented
+- Quality impact pending MATH500/AIME25 evaluation
+
+### TriAttention Configuration
+
+```bash
+# Environment variables
+TRIA_STATS_PATH=stats/qwen35_9b.bin   # calibration stats (required)
+TRIA_BUDGET_TOKENS=2048              # absolute KV budget in tokens
+TRIA_BUDGET_PCT=50                   # or: KV budget as % of context
+TRIA_RUNTIME_DIVIDE_LENGTH=128       # scoring trigger interval
+TRIA_RUNTIME_WINDOW_SIZE=128         # recent tokens always kept
+TRIA_RAMP_START_PCT=10                # exponential ramp start %
+```
+
+### Calibration Stats
+
+| Model | File | Size | Attention Layers | Freq Bands |
+|-------|------|------|-----------------|------------|
+| Qwen3.5-9B | `stats/qwen35_9b.bin` | 262 KB | 8/32 (hybrid) | 32/head |
+
+### Integration Architecture
+
+| Component | File | Lines |
+|-----------|------|-------|
+| Core scoring math | `src/triattention.c/h` | 390 |
+| Runtime (scoring/eviction/budget) | `src/triattention-runtime.c/h` | 843 |
+| CUDA scoring kernels | `ggml/src/ggml-cuda/triattention-cuda.cu` | 421 |
+| CUDA backend adapter | `src/triattention-backend.c/h` | 32 |
+| C++ KV cache bridge | `src/triattention-bridge.cpp` | 130 |
+| Decode loop hook | `src/llama-context.cpp` | +40 |
+
+**TODO:**
+- Implement physical KV cache compaction in bridge
+- Run quality evaluation (MATH500/AIME25)
+- Test TriAttention + Turbo3_TCQ combo (maximum compression)
+
+---
+
 ## Detailed Results
 
 ### Baseline (f16)
