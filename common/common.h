@@ -477,6 +477,14 @@ struct common_params {
     enum llama_attention_type    attention_type    = LLAMA_ATTENTION_TYPE_UNSPECIFIED; // attention type for embeddings
     enum llama_flash_attn_type   flash_attn_type   = LLAMA_FLASH_ATTN_TYPE_AUTO; // whether to use Flash Attention
 
+    // TriAttention (WeianMao) — trigonometric KV cache compression
+    std::string triattention_stats_path; // path to calibration stats binary
+    int         triattention_budget_pct = 0;   // KV budget as % of context (0 = disabled)
+    int         triattention_budget_tokens = 0; // absolute KV budget in tokens (0 = use pct)
+    int         triattention_window = 128;     // recent tokens always kept
+    int         triattention_interval = 128;    // scoring trigger interval
+    int         triattention_sink = 128;        // first N tokens always kept
+
     struct common_params_sampling    sampling;
     struct common_params_speculative speculative;
     struct common_params_vocoder     vocoder;

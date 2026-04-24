@@ -1374,6 +1374,27 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
                            }
                        }).set_env("LLAMA_ARG_FLASH_ATTN"));
     add_opt(common_arg(
+        {"-tra", "--triattention"}, "PATH",
+        "path to TriAttention calibration stats binary (enables TriAttention KV compression)",
+        [](common_params & params, const std::string & value) {
+            params.triattention_stats_path = value;
+        }
+    ).set_env("LLAMA_ARG_TRIATTENTION"));
+    add_opt(common_arg(
+        {"-tra-b", "--triattention-budget"}, "N",
+        "TriAttention KV budget: absolute tokens or %% of context (default: 50)",
+        [](common_params & params, const std::string & value) {
+            int v = std::stoi(value);
+            if (v > 100) {
+                params.triattention_budget_tokens = v;
+                params.triattention_budget_pct = 0;
+            } else {
+                params.triattention_budget_pct = v;
+                params.triattention_budget_tokens = 0;
+            }
+        }
+    ).set_env("LLAMA_ARG_TRIATTENTION_BUDGET"));
+    add_opt(common_arg(
         {"-p", "--prompt"}, "PROMPT",
         "prompt to start generation with; for system message, use -sys",
         [](common_params & params, const std::string & value) {

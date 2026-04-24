@@ -11,6 +11,9 @@
 #include "llama-model.h"
 #include "llama-ext.h"
 
+#include "triattention-runtime.h"
+#include "triattention.h"
+
 #include "ggml-alloc.h"
 
 #include <cinttypes>
@@ -2974,6 +2977,11 @@ int llama_context::decode(const llama_batch & batch_inp) {
     // wait for the computation to finish (automatically done when obtaining the model output)
     //synchronize();
 
+    // TriAttention post-decode scoring hook
+    if (g_tria_rt) {
+        tria_maybe_score(g_tria_rt, (void *)this);
+    }
+
     return 0;
 }
 
@@ -4092,6 +4100,44 @@ llama_context * llama_init_from_model(
 
     try {
         auto * ctx = new llama_context(*model, params);
+
+        // Initialize TriAttention if stats path is provided via env vars
+        const char * tria_stats = getenv("TRIA_STATS_PATH");
+        if (tria_stats && tria_stats[0] != '\0') {
+            struct tria_stats * stats = tria_load(tria_stats);
+            if (stats) {
+                int budget_pct = 50; // default
+                const char * bp = getenv("TRIA_BUDGET_PCT");
+                if (bp) budget_pct = atoi(bp);
+                const char * bt = getenv("TRIA_BUDGET_TOKENS");
+                // TRIA_BUDGET_TOKENS is handled inside tria_maybe_score() via getenv
+                // Just make sure budget_pct > 0 so runtime_init doesn't reject
+                int budget = budget_pct;
+                if (budget <= 0) budget = 50; // safe default, will be overridden by TRIA_BUDGET_TOKENS
+                int window = 128;
+                const char * w = getenv("TRIA_RUNTIME_WINDOW_SIZE");
+                if (w) window = atoi(w);
+                int interval = 128;
+                const char * iv = getenv("TRIA_RUNTIME_DIVIDE_LENGTH");
+                if (iv) interval = atoi(iv);
+                int sink = 128;
+                const char * sk = getenv("TRIA_RUNTIME_SINK");
+                if (sk) sink = atoi(sk);
+                struct tria_runtime * rt = tria_runtime_init(stats, budget, window, interval, sink);
+                if (rt) {
+                    g_tria_rt = rt;
+                    LLAMA_LOG_INFO("%s: TriAttention enabled: stats=%s budget=%d%% window=%d interval=%d sink=%d\n",
+                        __func__, tria_stats, budget, window, interval, sink);
+                } else {
+                    LLAMA_LOG_WARN("%s: TriAttention: failed to initialize runtime (stats loaded: %d layers, %d kv_heads, budget=%d)\n",
+                        __func__, stats->num_layers, stats->num_kv_heads, budget);
+                    tria_free(stats);
+                }
+            } else {
+                LLAMA_LOG_WARN("%s: TriAttention: failed to load stats from '%s'\n", __func__, tria_stats);
+            }
+        }
+
         return ctx;
     } catch (const std::exception & err) {
         LLAMA_LOG_ERROR("%s: failed to initialize the context: %s\n", __func__, err.what());
@@ -4108,6 +4154,10 @@ llama_context * llama_new_context_with_model(
 }
 
 void llama_free(llama_context * ctx) {
+    if (g_tria_rt) {
+        tria_runtime_free(g_tria_rt);
+        g_tria_rt = nullptr;
+    }
     delete ctx;
 }
 
