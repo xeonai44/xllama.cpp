@@ -53,14 +53,34 @@ Source: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF
 
 ## DFlash Speculative Decoding
 
-**Status:** Pending integration.
+**Status:** ✅ Working — but **no speedup on V100**.
 
-The DFlash drafter model (`z-lab/Qwen3.5-9B-DFlash`) is available on HuggingFace. The current build lacks HTTPS support (`OpenSSL` not found), preventing direct download of HuggingFace models by the server. Additionally, the server currently only accepts `--hf-repo-draft` (HuggingFace repo) and not a local GGUF file for the drafter.
+The DFlash drafter model (`z-lab/Qwen3.5-9B-DFlash`) was converted to GGUF with two critical fixes:
+1. **Tokenizer fix**: Copied the target model's `tokenizer.json` into the drafter's HF directory before conversion (the drafter's own tokenizer.json has only 970 tokens vs 248K needed)
+2. **target_layer_ids fix**: The converter's default `target_layer_ids` was `[1,16,31,46,61]` (from 27B model) but Qwen3.5-9B needs `[1,8,15,22,29]`. Patched `config.json` to expose `dflash_config.target_layer_ids` at the top level.
 
-**Next steps:**
-- Rebuild with OpenSSL to enable HuggingFace downloads.
-- Or add `--hf-file-draft` support to load a local GGUF drafter.
-- Then run DFlash benchmarks (solo and mixed with TurboQuant, e.g., `-ctkd turbo2 -ctvd turbo2`).
+### DFlash Results (speculative-simple, 512 tokens)
+
+| Metric | Value |
+|--------|-------|
+| Decode speed | **12.88 t/s** |
+| Baseline speed | **92 t/s** |
+| Speedup | **0.14x** (7x slower) |
+| Accept rate | 8.95% |
+| Draft decode | ~67ms per block |
+| Verify decode | ~103ms per 17 tokens |
+
+**Why DFlash is slower on V100:**
+- V100 (SM70) lacks the tensor core throughput of newer GPUs (H100/A100) or Apple Silicon
+- The drafter's block diffusion decode takes ~67ms per 16-token block
+- With only 8.95% acceptance, most drafted tokens are rejected — the verification step dominates
+- DFlash is designed for hardware with faster draft/verify ratios (e.g., 4.1x on Apple M5 Max per the paper)
+
+### DFlash Conversion Bug Report
+
+The `convert_hf_to_gguf.py` DFlashDraftModel has two bugs:
+1. `set_vocab()` fails to load the full 248K-token tokenizer from the DFlash model (only 970 tokens loaded) — workaround: copy target model's tokenizer.json
+2. `target_layer_ids` default is hardcoded for 27B model instead of reading from `dflash_config` in config.json — workaround: patch config.json to promote `dflash_config.target_layer_ids` to top level
 
 ---
 
