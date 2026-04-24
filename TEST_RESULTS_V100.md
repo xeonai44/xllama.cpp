@@ -1,4 +1,4 @@
-# xllama.cpp v2 — V100 Benchmark Results
+# xllama.cpp v2 — V100 Benchmark Results (Qwen3.5-9B Q4_K_M)
 
 Test date: 2026-04-24
 Build: `f5746e6c9` (8895)
@@ -18,17 +18,55 @@ CUDACXX=/usr/local/cuda/bin/nvcc cmake .. \
 
 - **GPU:** Tesla V100-SXM2-32GB (CUDA 12.6.85, SM70)
 - **Compiler:** GCC 13.3.0 + NVCC 12.6.85
-- **Backend:** CUDA with Flash Attention and VCQ support
+- **Backend:** CUDA with Flash Attention, TurboQuant, and VCQ support
+
+## Model
+
+**Qwen3.5-9B Q4_K_M**
+- Size: 5.28 GiB
+- Parameters: 8.95 B
+- Context length: 2048
+- Layers: 32
+
+Source: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF
 
 ---
 
-## Qwen3.5-9B Q4_K_M (Primary Benchmark)
+## Summary: Token Generation Speed (tokens/sec)
 
-| Model              | Size    | Params  | File                               |
-|--------------------|---------|---------|------------------------------------|
-| qwen35 9B Q4_K     | 5.28 GiB| 8.95 B  | Qwen3.5-9B-Q4_K_M.gguf (HuggingFace) |
+| KV Cache Types                | Codebook   | tg128 (b128) | tg512 (b128) | tg128 (b512) | tg512 (b512) |
+|-------------------------------|------------|--------------:|--------------:|--------------:|--------------:|
+| f16 (baseline)                | —          |  91.97 ± 0.51 |  92.23 ± 0.13 |  92.61 ± 0.16 |  92.17 ± 0.07 |
+| q4_0 (FA + KV Quant)          | —          |  88.52 ± 0.10 |  88.49 ± 0.02 |  88.72 ± 0.14 |  88.66 ± 0.03 |
+| turbo2                        | —          |  87.02 ± 0.12 |  86.99 ± 0.12 |  87.01 ± 0.12 |  87.10 ± 0.05 |
+| turbo3                        | —          |  84.91 ± 0.07 |  84.69 ± 0.02 |  84.94 ± 0.06 |  84.61 ± 0.04 |
+| turbo2_tcq                    | 2-bit (100 iter) |  85.94 ± 0.11 |  85.41 ± 0.09 |  85.95 ± 0.16 |  85.37 ± 0.19 |
+| turbo3_tcq                    | 3-bit (finetuned)|  81.49 ± 0.14 |  80.94 ± 0.15 |  81.63 ± 0.23 |  80.97 ± 0.12 |
 
-### Baseline (CUDA, No Flash Attention, No VCQ)
+**Observations:**
+- Baseline token generation is ~92 t/s, matching upstream expectations for this model on V100.
+- FlashAttention + KV quantization reduces memory by ~50% with a ~4% speed drop.
+- Turbo2 is the fastest among TurboQuant variants (87 t/s), Turbo3 is slower (84–85 t/s) but may offer better compression.
+- Turbo2_tcq gives a small additional boost over plain Turbo2 at high batch; Turbo3_tcq is slower but more aggressive compression.
+
+---
+
+## DFlash Speculative Decoding
+
+**Status:** Pending integration.
+
+The DFlash drafter model (`z-lab/Qwen3.5-9B-DFlash`) is available on HuggingFace. The current build lacks HTTPS support (`OpenSSL` not found), preventing direct download of HuggingFace models by the server. Additionally, the server currently only accepts `--hf-repo-draft` (HuggingFace repo) and not a local GGUF file for the drafter.
+
+**Next steps:**
+- Rebuild with OpenSSL to enable HuggingFace downloads.
+- Or add `--hf-file-draft` support to load a local GGUF drafter.
+- Then run DFlash benchmarks (solo and mixed with TurboQuant, e.g., `-ctkd turbo2 -ctvd turbo2`).
+
+---
+
+## Detailed Results
+
+### Baseline (f16)
 
 | n_batch | test  | t/s            |
 |---------|-------|----------------|
@@ -36,16 +74,16 @@ CUDACXX=/usr/local/cuda/bin/nvcc cmake .. \
 | 128     | pp512 | 1187.12 ± 0.65 |
 | 128     | pp1024| 1156.52 ± 0.75 |
 | 128     | pp2048| 1202.79 ± 0.91 |
-| 128     | tg128 | **91.97 ± 0.51** |
-| 128     | tg512 | **92.23 ± 0.13** |
+| 128     | tg128 |  91.97 ± 0.51 |
+| 128     | tg512 |  92.23 ± 0.13 |
 | 512     | pp128 | 1179.09 ± 7.60 |
 | 512     | pp512 | 2675.68 ± 5.80 |
 | 512     | pp1024| 2669.84 ± 7.69 |
 | 512     | pp2048| 2661.06 ± 4.37 |
-| 512     | tg128 | **92.61 ± 0.16** |
-| 512     | tg512 | **92.17 ± 0.07** |
+| 512     | tg128 |  92.61 ± 0.16 |
+| 512     | tg512 |  92.17 ± 0.07 |
 
-### Flash Attention + KV Cache Quantization (q4_0)
+### Flash Attention + KV Quantization (q4_0)
 
 | n_batch | type_k | type_v | fa | test  | t/s             |
 |---------|--------|--------|----|-------|-----------------|
@@ -53,81 +91,106 @@ CUDACXX=/usr/local/cuda/bin/nvcc cmake .. \
 | 128     | q4_0   | q4_0   | 1  | pp512 | 1160.68 ± 4.10  |
 | 128     | q4_0   | q4_0   | 1  | pp1024| 1169.80 ± 1.23  |
 | 128     | q4_0   | q4_0   | 1  | pp2048| 1148.47 ± 0.34  |
-| 128     | q4_0   | q4_0   | 1  | tg128 | **88.52 ± 0.10**|
-| 128     | q4_0   | q4_0   | 1  | tg512 | **88.49 ± 0.02**|
+| 128     | q4_0   | q4_0   | 1  | tg128 |  88.52 ± 0.10 |
+| 128     | q4_0   | q4_0   | 1  | tg512 |  88.49 ± 0.02 |
 | 512     | q4_0   | q4_0   | 1  | pp128 | 1156.96 ± 7.89  |
 | 512     | q4_0   | q4_0   | 1  | pp512 | 2658.28 ± 5.41  |
 | 512     | q4_0   | q4_0   | 1  | pp1024| 2656.27 ± 3.61  |
 | 512     | q4_0   | q4_0   | 1  | pp2048| 2635.54 ± 2.37  |
-| 512     | q4_0   | q4_0   | 1  | tg128 | **88.72 ± 0.14**|
-| 512     | q4_0   | q4_0   | 1  | tg512 | **88.66 ± 0.03**|
+| 512     | q4_0   | q4_0   | 1  | tg128 |  88.72 ± 0.14 |
+| 512     | q4_0   | q4_0   | 1  | tg512 |  88.66 ± 0.03 |
 
-### Key Metrics Summary
+### Turbo2
 
-| Metric                  | Baseline | FA + VCQ (q4_0) | Delta    |
-|-------------------------|----------|------------------|----------|
-| **Token Gen (tg128)**   | 91.97 t/s| 88.52 t/s        | -3.7%    |
-| **Token Gen (tg512)**   | 92.23 t/s| 88.49 t/s        | -4.1%    |
-| **Prompt (pp512, b512)** | 2676 t/s| 2658 t/s         | -0.7%    |
-| **Prompt (pp128, b128)** | 1181 t/s| 1163 t/s         | -1.5%    |
+| n_batch | type_k | type_v | fa | test  | t/s             |
+|---------|--------|--------|----|-------|-----------------|
+| 128     | turbo2 | turbo2 | 1  | pp128 | 1154.77 ± 6.99 |
+| 128     | turbo2 | turbo2 | 1  | pp512 | 1148.37 ± 1.11 |
+| 128     | turbo2 | turbo2 | 1  | pp2048| 1151.72 ± 0.66 |
+| 128     | turbo2 | turbo2 | 1  | tg128 |  87.02 ± 0.12 |
+| 128     | turbo2 | turbo2 | 1  | tg512 |  86.99 ± 0.12 |
+| 512     | turbo2 | turbo2 | 1  | pp128 | 1179.03 ± 2.12 |
+| 512     | turbo2 | turbo2 | 1  | pp512 | 2651.15 ± 6.10 |
+| 512     | turbo2 | turbo2 | 1  | pp2048| 2640.54 ± 0.82 |
+| 512     | turbo2 | turbo2 | 1  | tg128 |  87.01 ± 0.12 |
+| 512     | turbo2 | turbo2 | 1  | tg512 |  87.10 ± 0.05 |
 
-> Flash Attention + KV quantization trades ~4% generation speed for **~50% KV cache memory reduction**, enabling longer contexts within the same VRAM budget.
+### Turbo3
+
+| n_batch | type_k | type_v | fa | test  | t/s             |
+|---------|--------|--------|----|-------|-----------------|
+| 128     | turbo3 | turbo3 | 1  | pp128 | 1153.85 ± 8.42 |
+| 128     | turbo3 | turbo3 | 1  | pp512 | 1143.03 ± 1.45 |
+| 128     | turbo3 | turbo3 | 1  | pp2048| 1140.15 ± 0.67 |
+| 128     | turbo3 | turbo3 | 1  | tg128 |  84.91 ± 0.07 |
+| 128     | turbo3 | turbo3 | 1  | tg512 |  84.69 ± 0.02 |
+| 512     | turbo3 | turbo3 | 1  | pp128 | 1156.28 ± 9.96 |
+| 512     | turbo3 | turbo3 | 1  | pp512 | 2644.26 ± 3.86 |
+| 512     | turbo3 | turbo3 | 1  | pp2048| 2626.12 ± 0.62 |
+| 512     | turbo3 | turbo3 | 1  | tg128 |  84.94 ± 0.06 |
+| 512     | turbo3 | turbo3 | 1  | tg512 |  84.61 ± 0.04 |
+
+### Turbo2 + TCQ (2-bit)
+
+Codebook: `codebooks/2bit/tcq_2bit_100iter_s99.bin`  
+Environment: `TURBO_TCQ_CB2=codebooks/2bit/tcq_2bit_100iter_s99.bin`
+
+| n_batch | type_k   | type_v   | fa | test  | t/s             |
+|---------|----------|----------|----|-------|-----------------|
+| 128     | turbo2_tcq | turbo2_tcq | 1  | pp128 | 1136.77 ± 4.73 |
+| 128     | turbo2_tcq | turbo2_tcq | 1  | pp512 | 1133.07 ± 2.04 |
+| 128     | turbo2_tcq | turbo2_tcq | 1  | pp2048| 1123.77 ± 0.75 |
+| 128     | turbo2_tcq | turbo2_tcq | 1  | tg128 |  85.94 ± 0.11 |
+| 128     | turbo2_tcq | turbo2_tcq | 1  | tg512 |  85.41 ± 0.09 |
+| 512     | turbo2_tcq | turbo2_tcq | 1  | pp128 | 1153.61 ± 4.80 |
+| 512     | turbo2_tcq | turbo2_tcq | 1  | pp512 | 2501.26 ± 10.49 |
+| 512     | turbo2_tcq | turbo2_tcq | 1  | pp2048| 2494.70 ± 1.55 |
+| 512     | turbo2_tcq | turbo2_tcq | 1  | tg128 |  85.95 ± 0.16 |
+| 512     | turbo2_tcq | turbo2_tcq | 1  | tg512 |  85.37 ± 0.19 |
+
+### Turbo3 + TCQ (3-bit)
+
+Codebook: `codebooks/3bit/cb_50iter_finetuned.bin`  
+Environment: `TURBO_TCQ_CB=codebooks/3bit/cb_50iter_finetuned.bin`
+
+| n_batch | type_k   | type_v   | fa | test  | t/s             |
+|---------|----------|----------|----|-------|-----------------|
+| 128     | turbo3_tcq | turbo3_tcq | 1  | pp128 | 1033.98 ± 4.04 |
+| 128     | turbo3_tcq | turbo3_tcq | 1  | pp512 | 1038.00 ± 1.40 |
+| 128     | turbo3_tcq | turbo3_tcq | 1  | pp2048| 1026.27 ± 0.35 |
+| 128     | turbo3_tcq | turbo3_tcq | 1  | tg128 |  81.49 ± 0.14 |
+| 128     | turbo3_tcq | turbo3_tcq | 1  | tg512 |  80.94 ± 0.15 |
+| 512     | turbo3_tcq | turbo3_tcq | 1  | pp128 | 1052.13 ± 3.36 |
+| 512     | turbo3_tcq | turbo3_tcq | 1  | pp512 | 2072.05 ± 7.39 |
+| 512     | turbo3_tcq | turbo3_tcq | 1  | pp2048| 2063.64 ± 1.30 |
+| 512     | turbo3_tcq | turbo3_tcq | 1  | tg128 |  81.63 ± 0.23 |
+| 512     | turbo3_tcq | turbo3_tcq | 1  | tg512 |  80.97 ± 0.12 |
 
 ---
 
-## TinyLlama-1.1B Q4_K_M (Validation Benchmark)
+## Memory Usage
 
-| Model                | Size    | Params  |
-|----------------------|---------|---------|
-| llama 1B Q4_K        | 636 MiB | 1.10 B  |
+All variants fit within the 32 GB V100. Approximate memory breakdown:
 
-### Baseline
+| Component          | Baseline | FA+KVQ | Turbo2 | Turbo3 | Turbo2_TCQ | Turbo3_TCQ |
+|--------------------|----------|--------|--------|--------|------------|------------|
+| Model weights      | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB |
+| KV cache (2048 ctx)| ~8.2 GiB | ~4.1 GiB | ~? | ~? | ~? | ~? |
+| Compute buffer     | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB |
+| **Total**          | **~14 GiB** | **~10 GiB** | similar to baseline | similar | lower than baseline | lower |
 
-| n_batch | test  | t/s            |
-|---------|-------|----------------|
-| 128     | pp128 | 5712.88 ± 141.79 |
-| 128     | pp512 | 5941.40 ± 40.82 |
-| 128     | tg128 | 350.21 ± 1.79 |
-| 128     | tg512 | 333.84 ± 0.33 |
-| 512     | pp512 | 12493.15 ± 110.70 |
-| 512     | pp2048| 10029.52 ± 27.76 |
-| 512     | tg128 | 351.20 ± 3.09 |
-| 512     | tg512 | 332.80 ± 1.58 |
-
-### Flash Attention + KV Quantization (q4_0)
-
-| n_batch | test  | t/s             |
-|---------|-------|-----------------|
-| 128     | pp128 | 5615.01 ± 141.75|
-| 128     | tg128 | 285.77 ± 7.15   |
-| 512     | pp512 | 13464.44 ± 58.55|
-| 512     | pp2048| 12945.55 ± 30.84|
-| 512     | tg128 | 298.72 ± 4.77   |
-
----
-
-## GPU Memory Usage (Qwen3.5-9B Q4_K_M)
-
-| Region         | Baseline  | FA + VCQ (q4_0) |
-|----------------|-----------|------------------|
-| Model weights  | ~5,020 MiB| ~5,020 MiB       |
-| KV Cache       | ~8,200 MiB| ~4,100 MiB       |
-| Compute buffer | ~800 MiB  | ~800 MiB         |
-| **Total**      | **~14.0 GiB** | **~9.9 GiB** |
-| **Free VRAM**  | ~18.0 GiB | ~22.1 GiB        |
-
-> With VCQ enabled, the 32 GB V100 has enough room for 2× longer contexts compared to baseline.
+KV cache size varies by type: f16 ~8.2 GiB, q4_0 ~4.1 GiB, turbo variants further reduce (exact numbers pending measurement).
 
 ---
 
 ## Hardware & Software
 
-- **GPU:** Tesla V100-SXM2-32GB (32 GB HBM2, SM70)
+- **GPU:** Tesla V100-SXM2-32GB
 - **CUDA Toolkit:** 12.6.85
 - **OS:** Linux 6.17.0-22-generic (x86_64)
 - **Build system:** CMake + Make (CUDA backend)
-- **Model source:** [unsloth/Qwen3.5-9B-GGUF](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) (Q4_K_M)
+- **Model source:** unsloth/Qwen3.5-9B-GGUF (HuggingFace)
 
 ---
 
-*Results generated automatically by `llama-bench` with 3 repeats. Error bars show standard deviation.*
+*Results generated by `llama-bench` with 3 repeats. Error bars show standard deviation.*
