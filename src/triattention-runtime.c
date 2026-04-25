@@ -43,15 +43,15 @@ static void tria_inverse_wht_group(float *x, int gs) {
 }
 
 /* Apply inverse WHT to a full dequantized row (multiple heads, each padded to padded_hd).
- * After inverse WHT, copy only the first hd elements per head into dst.
+ * After inverse WHT, copy only the first hd elements per head into dst at stride dst_hd.
  * Processes per 128-element group — no full-head buffer needed. */
 static void tria_inverse_wht_row(const float *src_phys, float *dst_logical,
-                                  int nkv, int padded_hd, int hd) {
+                                  int nkv, int padded_hd, int hd, int dst_hd) {
     const int gs = 128;
     float buf[128];
     for (int kvi = 0; kvi < nkv; kvi++) {
         const float *head_in = src_phys + kvi * padded_hd;
-        float *head_out = dst_logical + kvi * hd;
+        float *head_out = dst_logical + kvi * dst_hd;
         int groups = padded_hd / gs;
         for (int g = 0; g < groups; g++) {
             int src_off = g * gs;
@@ -157,6 +157,13 @@ int tria_maybe_score(
 
     int n_kv = tria_get_n_kv(ctx);
     int n_used = tria_get_used_n_kv(ctx);
+    
+    static int debug_count = 0;
+    if (debug_count < 5) {
+        fprintf(stderr, "tria_maybe_score: n_kv=%d n_used=%d n_scored=%d interval=%d window=%d\n",
+                n_kv, n_used, rt->n_scored, rt->interval, rt->window);
+        debug_count++;
+    }
     if (n_kv <= 0 || n_used <= 0) return 0;
 
     /* Warn once if multi-slot detected — scoring is approximate */
@@ -262,23 +269,48 @@ int tria_maybe_score(
     if (!ctx) { rt->n_scored = n_kv; return 0; }
 
     /* Validate stats dimensions against actual KV tensor.
-     * Turbo types pad head_dim to 128 multiples — checked per-layer below. */
+     * Stats may record rotary head_dim (n_rot) while tensor has full head_dim.
+     * E.g. Qwen3.5: n_rot=64, n_embd_head_k=256, n_kv_heads=4 → row=1024
+     * Stats: kv_heads=4, head_dim=64 → nkv*hd=256, but tensor row=1024
+     * The scoring operates per-head, so we check: actual_row == nkv * full_head_dim
+     * and full_head_dim should be a multiple of stats.head_dim. */
     {
         struct ggml_tensor * k0 = tria_get_k_tensor(ctx, 0);
         if (k0) {
             int64_t actual_row = k0->ne[0];
+            /* Try exact match with stats head_dim */
             int expected_row = nkv * hd;
             int expected_padded = nkv * (((hd + 127) / 128) * 128);
             if (actual_row != expected_row && actual_row != expected_padded) {
-                fprintf(stderr, "tria_score: TRIA stats mismatch: expected row %d (or padded %d), got %d — skipping\n",
-                        expected_row, expected_padded, (int)actual_row);
-                rt->n_scored = n_kv;
-                return 0;
+                /* Try: stats has rotary dim, tensor has full dim */
+                int full_hd = (int)(actual_row / nkv);
+                if (actual_row == nkv * full_hd && full_hd >= hd && full_hd % hd == 0) {
+                    /* Stats head_dim is rotary portion; scoring will use first hd elements per head */
+                    fprintf(stderr, "tria_score: stats rotary_dim=%d, tensor head_dim=%d, ratio=%d — scoring rotary portion only\n",
+                            hd, full_hd, full_hd / hd);
+                } else {
+                    fprintf(stderr, "tria_score: TRIA stats mismatch: expected row %d (or padded %d), got %d — skipping\n",
+                            expected_row, expected_padded, (int)actual_row);
+                    rt->n_scored = n_kv;
+                    return 0;
+                }
             }
         }
     }
 
+    /* Compute n_embd_k_gqa from actual tensor dimensions.
+     * Stats may record rotary dim (n_rot) as hd, while the tensor has the full head dim.
+     * E.g. Qwen3.5: stats hd=64 (rotary), tensor n_embd_head_k=256 (full), nkv=4 → row=1024.
+     * Scoring only uses the first hd elements per head (rotary portion). */
+    int full_hd = hd;  /* default: no non-rotary suffix */
     int n_embd_k_gqa = nkv * hd;
+    {
+        struct ggml_tensor * k0 = tria_get_k_tensor(ctx, 0);
+        if (k0 && k0->ne[0] > n_embd_k_gqa) {
+            full_hd = (int)(k0->ne[0] / nkv);
+            n_embd_k_gqa = (int)k0->ne[0];
+        }
+    }
     /* Overflow check for element count (Codex review #2) */
     size_t n_elem = (size_t)n_new * (size_t)n_embd_k_gqa;
     if (n_elem / (size_t)n_new != (size_t)n_embd_k_gqa) {
@@ -530,11 +562,11 @@ int tria_maybe_score(
                 if (is_turbo && layer_phys_hd != hd) {
                     /* Inverse WHT per head, then copy logical hd prefix */
                     tria_inverse_wht_row(k_phys, k_f32 + (size_t)s * n_embd_k_gqa,
-                                         nkv, layer_phys_hd, hd);
+                                         nkv, layer_phys_hd, hd, full_hd);
                 } else if (is_turbo) {
                     /* No padding but still WHT domain — inverse WHT in-place */
                     tria_inverse_wht_row(k_phys, k_f32 + (size_t)s * n_embd_k_gqa,
-                                         nkv, hd, hd);
+                                         nkv, hd, hd, full_hd);
                 } else {
                     memcpy(k_f32 + (size_t)s * n_embd_k_gqa, k_phys,
                            (size_t)n_embd_k_gqa * sizeof(float));
@@ -546,7 +578,7 @@ int tria_maybe_score(
 
         for (int kvi = 0; kvi < nkv; kvi++) {
             for (int s = 0; s < n_new; s++) {
-                float * row = k_f32 + s * n_embd_k_gqa + kvi * hd;
+                float * row = k_f32 + s * n_embd_k_gqa + kvi * full_hd;
                 /* Extract complex pairs from post-RoPE K.
                  * NEOX/IMROPE: split-half [r0..r_{fc-1}, i0..i_{fc-1}]
                  * NORMAL:      interleaved [r0, i0, r1, i1, ...] */
@@ -566,11 +598,11 @@ int tria_maybe_score(
             /* Extract non-rotary K dims (suffix after rotary portion) */
             int nd = rt->stats->nonrot_dim;
             float *k_nr = NULL;
-            if (nd > 0 && 2 * fc + nd <= hd) {
+            if (nd > 0 && 2 * fc + nd <= full_hd) {
                 k_nr = malloc((size_t)n_new * nd * sizeof(float));
                 if (k_nr) {
                     for (int s = 0; s < n_new; s++) {
-                        float *row = k_f32 + s * n_embd_k_gqa + kvi * hd;
+                        float *row = k_f32 + s * n_embd_k_gqa + kvi * full_hd;
                         memcpy(k_nr + s * nd, row + 2 * fc, nd * sizeof(float));
                     }
                 }

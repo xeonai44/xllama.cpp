@@ -7,6 +7,7 @@
 
 #include "llama.h"
 #include "llama-kv-cache.h"
+#include "llama-memory-hybrid.h"
 #include "llama-context.h"
 
 #include <algorithm>
@@ -32,11 +33,22 @@ struct tria_bridge_access {
 static llama_kv_cache * get_kv(void * ctx_void) {
     auto * ctx = (llama_context *)ctx_void;
     auto * mem = ctx->get_memory();
-    if (!mem) return nullptr;
+    if (!mem) {
+        static int warned1 = 0;
+        if (!warned1) { fprintf(stderr, "tria_bridge: get_memory() returned null\n"); warned1 = 1; }
+        return nullptr;
+    }
 
+    /* Try direct cast first (pure attention models) */
     auto * kv = dynamic_cast<llama_kv_cache *>(mem);
     if (kv) return kv;
 
+    /* Try hybrid memory (SSM+attention models like Qwen3.5) */
+    auto * hybrid = dynamic_cast<llama_memory_hybrid *>(mem);
+    if (hybrid) return hybrid->get_mem_attn();
+
+    static int warned2 = 0;
+    if (!warned2) { fprintf(stderr, "tria_bridge: dynamic_cast failed, type=%s\n", typeid(*mem).name()); warned2 = 1; }
     return nullptr;
 }
 
