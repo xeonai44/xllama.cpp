@@ -157,13 +157,6 @@ int tria_maybe_score(
 
     int n_kv = tria_get_n_kv(ctx);
     int n_used = tria_get_used_n_kv(ctx);
-    
-    static int debug_count = 0;
-    if (debug_count < 5) {
-        fprintf(stderr, "tria_maybe_score: n_kv=%d n_used=%d n_scored=%d interval=%d window=%d\n",
-                n_kv, n_used, rt->n_scored, rt->interval, rt->window);
-        debug_count++;
-    }
     if (n_kv <= 0 || n_used <= 0) return 0;
 
     /* Warn once if multi-slot detected — scoring is approximate */
