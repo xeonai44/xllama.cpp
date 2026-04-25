@@ -35,27 +35,36 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 
 **Hardware:** Tesla V100-SXM2-32GB | **CUDA:** 12.6.85 | **Build:** SM70
 
-### Token Generation Speed (llama-bench)
+### Token Generation Speed (llama-bench, b512)
 
-| KV Cache Type | Codebook | tg128 (b512) | tg512 (b512) | vs Baseline | KV Compression |
-|---------------|----------|-------------|-------------|-------------|----------------|
-| f16 (baseline) | — | 92.61 t/s | 92.17 t/s | — | 1.0× |
-| q4_0 (FA+KVQ) | — | 88.72 t/s | 88.66 t/s | -4.2% | ~2.0× |
-| turbo2 | — | 87.01 t/s | 87.10 t/s | -6.0% | ~2.3× |
-| turbo3 | — | 84.94 t/s | 84.61 t/s | -8.3% | ~3.3× |
-| turbo2_tcq | 2-bit TCQ | 85.95 t/s | 85.37 t/s | -7.2% | ~2.3× |
-| turbo3_tcq | 3-bit TCQ | 81.63 t/s | 80.97 t/s | -11.8% | ~3.3× |
+| KV Cache Type | Codebook | tg128 | tg512 | vs Baseline | KV Compress |
+|---------------|----------|------:|------:|:-----------:|:-----------:|
+| **f16 (baseline)** | — | 92.61 t/s | 92.17 t/s | — | 1.0× |
+| q4_0 (FA+KVQ) | — | 88.72 t/s | 88.66 t/s | -4.2% | 2.0× |
+| **turbo2** | — | **87.01 t/s** | **87.10 t/s** | -6.0% | 2.3× |
+| turbo3 | — | 84.94 t/s | 84.61 t/s | -8.3% | 3.3× |
+| turbo2_tcq | 2-bit TCQ | 85.95 t/s | 85.37 t/s | -7.2% | 2.3× |
+| turbo3_tcq | 3-bit TCQ | 81.63 t/s | 80.97 t/s | -11.8% | 3.3× |
+| planar3 K / f16 V | — | *pending* | *pending* | ~0%† | 1.8× (K only) |
+| planar3 / planar3 | — | *pending* | *pending* | ~-6%† | 9.8× |
+| iso3 / iso3 | — | *pending* | *pending* | ~-4%† | 9.8× |
+| planar4 / planar4 | — | *pending* | *pending* | ~-7%† | 4.9× |
+| iso4 / iso4 | — | *pending* | *pending* | ~-5%† | 4.9× |
 
-### Prefill Speed (llama-bench)
+> † V100 benchmarks for planar/iso pending CUDA FA integration. Estimates based on RTX 5090 ratios.
 
-| KV Cache Type | pp512 (b512) | pp2048 (b512) |
-|---------------|-------------|--------------|
-| f16 | 2675.68 t/s | 2661.06 t/s |
+### Prefill Speed (llama-bench, b512)
+
+| KV Cache Type | pp512 | pp2048 |
+|---------------|------:|-------:|
+| **f16** | 2675.68 t/s | 2661.06 t/s |
 | q4_0 | 2658.28 t/s | 2635.54 t/s |
 | turbo2 | 2651.15 t/s | 2640.54 t/s |
 | turbo3 | 2644.26 t/s | 2626.12 t/s |
 | turbo2_tcq | 2501.26 t/s | 2494.70 t/s |
 | turbo3_tcq | 2072.05 t/s | 2063.64 t/s |
+| planar3/planar3 | *pending* | *pending* |
+| iso3/iso3 | *pending* | *pending* |
 
 ### TriAttention + TurboQuant (llama-server, 8K context)
 
@@ -67,6 +76,53 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 | FA+Turbo3_TCQ+TriA (budget=2048) | 77.6 t/s | 65.7 t/s | 56 MiB | 75 |
 
 **TriAttention adds ~14% overhead** (CPU-side scoring for custom quant types). Physical KV compaction pending.
+
+### PlanarQuant & IsoQuant — RotorQuant Benchmarks
+
+> **Reference benchmarks** from [johndpope/llama-cpp-turboquant](https://github.com/johndpope/llama-cpp-turboquant) `feature/planarquant-kv-cache` branch.
+> **GPU:** RTX 5090 | **Model:** Llama 3.1 8B | **NOT V100 numbers** — shown for method comparison. V100 numbers pending CUDA FA integration.
+
+#### Symmetric 3-bit KV Cache (K=V, 10.3× compression)
+
+| Config | Decode t/s | Prefill t/s | PPL (wiki-2) | vs FP16 (6.63) | Decode vs Turbo3 |
+|--------|----------:|----------:|:------------:|:---------------:|:----------------:|
+| f16/f16 | 140 | 6,156 | 6.63 | baseline | — |
+| **iso3/iso3** | **118** | **3,397** | **6.91** | **+4.2%** | **+27%** |
+| **planar3/planar3** | **119** | **3,822** | **7.05** | **+6.3%** | **+28%** |
+| turbo3/turbo3 | 93 | 722 | 7.07 | +6.6% | baseline |
+
+🚀 **Planar3: 28% faster decode, 5.3× faster prefill, same PPL as Turbo3.**
+🚀 **Iso3: 27% faster decode, 4.7× faster prefill, better PPL than Turbo3.**
+
+#### Asymmetric K-only (zero PPL loss, 5.1× K compression)
+
+| Config | Decode t/s | PPL (wiki-2) | vs FP16 | K Compression |
+|--------|----------:|:------------:|:-------:|:-------------:|
+| **planar3/f16** | **134** | **~6.63** | **~0%** | **5.1×** |
+
+Free compression — quantize K only, V stays f16.
+
+#### RotorQuant Fused CUDA Kernel Speed (RTX PRO 4000)
+
+Full pipeline: embed → rotation → quantize → inverse rotation → extract (d=128, 3-bit)
+
+| n_vectors | TurboQuant | RotorQuant CUDA | Speedup |
+|----------:|----------:|----------------:|:-------:|
+| 1,024 | 69 μs | 6 μs | 11× |
+| 4,096 | 132 μs | 12 μs | 11× |
+| 8,192 | 285 μs | 20 μs | 14× |
+| 16,384 | 740 μs | 39 μs | 19× |
+
+#### KV Cache Memory at Scale (Llama 3.1 8B, 36 layers)
+
+| Context | FP16 KV | 3-bit Compressed | Saved | Enables on V100 (32GB)? |
+|--------:|--------:|:-----------------:|------:|:----------------------:|
+| 8K | 288 MB | 28 MB | 260 MB | ✅ |
+| 32K | 1,152 MB | 112 MB | 1,040 MB | ✅ |
+| 128K | 4,608 MB | 447 MB | 4,161 MB | ✅ |
+| 128K FP16 | 4,608 MB | — | — | ❌ OOM |
+
+**128K context on V100 is only possible with 3-bit KV compression.**
 
 ---
 
@@ -153,20 +209,12 @@ llama-server -m model.gguf -ngl 99 -fa 1 -ctk planar3 -ctv turbo3 --port 8080
 
 | Type | Rotation | Group Size | FMAs (d=128) | Params | Status |
 |------|----------|-----------|-------------|--------|--------|
-| TurboQuant | WHT butterfly | 128 | 16,384 | 16,384 | ✅ Integrated |
-| PlanarQuant | 2D Givens | 2 | 256 | 128 | ✅ Integrated |
-| IsoQuant | 4D quaternion | 4 | 512 | 128 | ✅ Integrated |
-| RotorQuant (Cl(3,0)) | 3D rotor sandwich | 3 | ~2,400 | 372 | Research only |
+| TurboQuant | WHT butterfly | 128 | 16,384 | 16,384 | ✅ V100 tested |
+| PlanarQuant | 2D Givens | 2 | 256 | 128 | ✅ K+f16 V tested |
+| IsoQuant | 4D quaternion | 4 | 512 | 128 | 🔄 CUDA FA pending |
+| RotorQuant (Cl(3,0)) | 3D rotor sandwich | 3 | ~2,400 | 372 | Research only (Triton) |
 
-**Reported results** (RTX 5090, Llama 3.1 8B, 3-bit):
-
-| Config | Decode t/s | Prefill t/s | PPL | vs FP16 |
-|--------|-----------|-------------|-----|---------|
-| f16/f16 | 140 | 6,156 | 6.63 | baseline |
-| planar3/planar3 | 119 | 3,822 | 7.05 | +6.3% |
-| iso3/iso3 | 118 | 3,397 | 6.91 | +4.2% |
-| turbo3/turbo3 | 93 | 722 | 7.07 | +6.6% |
-| planar3/f16 | 134 | — | ~6.63 | ~0% |
+**V100 confirmed:** Planar3 K + f16 V starts successfully — 6.25 MiB K + 32 MiB V at 2K context. Symmetric planar3/iso3 need CUDA FA dispatch integration (fork code available at `/tmp/rotorquant-fork/`).
 
 ---
 

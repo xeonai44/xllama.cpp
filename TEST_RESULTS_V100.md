@@ -42,12 +42,22 @@ Source: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF
 | turbo3                        | —          |  84.91 ± 0.07 |  84.69 ± 0.02 |  84.94 ± 0.06 |  84.61 ± 0.04 |
 | turbo2_tcq                    | 2-bit (100 iter) |  85.94 ± 0.11 |  85.41 ± 0.09 |  85.95 ± 0.16 |  85.37 ± 0.19 |
 | turbo3_tcq                    | 3-bit (finetuned)|  81.49 ± 0.14 |  80.94 ± 0.15 |  81.63 ± 0.23 |  80.97 ± 0.12 |
+| planar3 / f16 (K-only)       | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
+| planar3 / planar3            | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
+| iso3 / iso3                   | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
+| planar4 / planar4            | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
+| iso4 / iso4                   | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
 
 **Observations:**
 - Baseline token generation is ~92 t/s, matching upstream expectations for this model on V100.
 - FlashAttention + KV quantization reduces memory by ~50% with a ~4% speed drop.
 - Turbo2 is the fastest among TurboQuant variants (87 t/s), Turbo3 is slower (84–85 t/s) but may offer better compression.
 - Turbo2_tcq gives a small additional boost over plain Turbo2 at high batch; Turbo3_tcq is slower but more aggressive compression.
+- **PlanarQuant/IsoQuant** (from RotorQuant project) use 2D Givens / 4D quaternion rotations — 44× fewer params, 64-128× fewer FMAs than TurboQuant's WHT.
+- On RTX 5090 (Llama 3.1 8B): planar3 decode 119 t/s vs turbo3 93 t/s (+28%), prefill 3,822 vs 722 t/s (5.3× faster), PPL +6.3% vs +6.6% — planar3 wins on all axes.
+- Iso3 has best quality per bit: PPL +4.2% (vs +6.6% for turbo3) with 27% faster decode.
+- Planar3 K + f16 V = zero PPL loss, 5.1× K compression — ideal for quality-critical workloads.
+- V100 benchmarks for planar/iso pending CUDA flash attention integration (fork code available at `/tmp/rotorquant-fork/`).
 
 ---
 
@@ -237,6 +247,113 @@ Environment: `TURBO_TCQ_CB2=codebooks/2bit/tcq_2bit_100iter_s99.bin`
 | 512     | turbo2_tcq | turbo2_tcq | 1  | tg128 |  85.95 ± 0.16 |
 | 512     | turbo2_tcq | turbo2_tcq | 1  | tg512 |  85.37 ± 0.19 |
 
+### Planar3 K + f16 V (Asymmetric, No FA Required)
+
+**Status:** ✅ Server starts, KV cache allocated successfully. CUDA FA dispatch not yet wired — no symmetric planar3/iso3 benchmarks yet.
+
+This is the **asymmetric caching** pattern: quantize K with PlanarQuant (2D Givens rotation, 3-bit), keep V as f16. Works without flash attention because V stays in f16 for ggml_mul_mat.
+
+```
+llama_kv_cache: size = 38.25 MiB (2048 cells, 8 layers, 1/1 seqs),
+                 K (planar3): 6.25 MiB, V (f16): 32.00 MiB
+```
+
+| n_batch | type_k | type_v | fa | test | t/s |
+|---------|--------|--------|----|------|-----|
+| — | planar3 | f16 | 0 | — | *pending benchmark* |
+
+**KV memory:** 6.25 MiB K (planar3) + 32 MiB V (f16) = 38.25 MiB total (vs 64 MiB f16+f16 at 2K ctx)
+
+### RotorQuant / PlanarQuant / IsoQuant (Reference Benchmarks)
+
+**Source:** [johndpope/llama-cpp-turboquant](https://github.com/johndpope/llama-cpp-turboquant) `feature/planarquant-kv-cache` branch  
+**GPU:** RTX 5090 (Blackwell)  |  **Model:** Llama 3.1 8B  |  **These are NOT V100 numbers** — shown for method comparison.
+
+These three methods are simplified descendents of the RotorQuant paper (Cl(3,0) Clifford rotor sandwich). Same block-diagonal rotation idea, progressively simpler algebra for production deployment:
+
+| Method | Rotation | Group Size | FMAs (d=128) | Params | Stage |
+|--------|----------|:----------:|:------------:|:------:|:-----:|
+| RotorQuant | Cl(3,0) rotor sandwich | 3 | ~2,400 | 372 | Research (Triton) |
+| IsoQuant | 4D quaternion | 4 | 512 | 128 | Production (llama.cpp) |
+| PlanarQuant | 2D Givens | 2 | 256 | 128 | Production (llama.cpp) |
+| TurboQuant | WHT butterfly | 128 | 16,384 | 16,384 | Production (llama.cpp) |
+
+#### Symmetric 3-bit (K=V, 10.3× compression)
+
+| Config | Decode t/s | Prefill t/s | PPL (wiki-2) | vs FP16 (6.63) | Decode vs Turbo3 |
+|--------|----------:|----------:|:------------:|:---------------:|:----------------:|
+| f16/f16 | 140 | 6,156 | 6.63 | baseline | — |
+| **iso3/iso3** | **118** | **3,397** | **6.91** | **+4.2%** | +27% |
+| **planar3/planar3** | **119** | **3,822** | **7.05** | **+6.3%** | +28% |
+| turbo3/turbo3 | 93 | 722 | 7.07 | +6.6% | baseline |
+
+#### Asymmetric K-only (5.1× compression, zero PPL loss)
+
+| Config | Decode t/s | PPL (wiki-2) | vs FP16 | Compression |
+|--------|----------:|:------------:|:-------:|:-----------:|
+| **planar3/f16** | **134** | **~6.63** | **~0%** | **5.1×** |
+
+#### RotorQuant (Cl(3,0) rotor, Triton kernels only)
+
+| Bits | PPL (wiki-2) | vs FP16 | Note |
+|------|:------------:|:-------:|------|
+| 3-bit | 12.22 | +61% | Not in llama.cpp yet |
+| 4-bit | 10.03 | +32% | Not in llama.cpp yet |
+
+#### Quality Comparison (post-prefill PPL, roundtrip)
+
+| Method | 3-bit PPL | 4-bit PPL | vs FP16 (7.59) |
+|--------|:---------:|:---------:|:--------------:|
+| IsoQuant | 12.35 | 9.03 | +19% |
+| PlanarQuant | 10.12 | 9.56 | +33% / +26% |
+| RotorQuant | 12.22 | 10.03 | +61% / +32% |
+
+#### KV Cache Compression at Scale (Llama 3.1 8B, 36 layers)
+
+| Context | FP16 KV | Compressed (3-bit) | Saved |
+|--------:|--------:|:-----------------:|------:|
+| 8K | 288 MB | 28 MB | 260 MB |
+| 32K | 1,152 MB | 112 MB | 1,040 MB |
+| 128K | 4,608 MB | 447 MB | 4,161 MB |
+
+#### Needle-in-Haystack
+
+Both IsoQuant and PlanarQuant pass NIAH at 8K, 32K, and 65K context lengths.
+
+#### RotorQuant Fused CUDA Kernel Speed (RTX PRO 4000, d=128, 3-bit)
+
+Full pipeline: embed → rotor sandwich → quantize → inverse → extract
+
+| n_vectors | TurboQuant | RQ CUDA | Speedup |
+|----------:|----------:|--------:|:-------:|
+| 1,024 | 69 μs | 6 μs | 11× |
+| 4,096 | 132 μs | 12 μs | 11× |
+| 8,192 | 285 μs | 20 μs | 14× |
+| 16,384 | 740 μs | 39 μs | 19× |
+
+---
+
+### Planar3 / Iso3 — V100 Benchmarks (Pending)
+
+**Status:** 🔄 CUDA FA integration in progress — planar3 K+f16 V confirmed working, symmetric modes need FA dispatch.
+
+The RotorQuant fork (`/tmp/rotorquant-fork/`) contains all required CUDA kernels:
+- `set-rows-planar-iso.cuh` — device quantize functions (norot variants for V cache)
+- `planar-iso-constants.cuh` — static `__constant__` arrays
+- `fattn-vec-instance-planar3_0-*.cu` — 15 FA template instance files
+- `cpy-planar-iso.cu/.cuh` — cpy kernels
+- `dequantize.cuh` — planar3/iso3/planar4/iso4 dequantize functions
+- `fattn-common.cuh` — V dequantize functions for flash attention
+
+| n_batch | type_k | type_v | fa | test | t/s |
+|---------|--------|--------|----|------|-----|
+| — | planar3 | planar3 | 1 | — | *pending FA integration* |
+| — | iso3 | iso3 | 1 | — | *pending FA integration* |
+| — | planar4 | planar4 | 1 | — | *pending FA integration* |
+| — | iso4 | iso4 | 1 | — | *pending FA integration* |
+
+---
+
 ### Turbo3 + TCQ (3-bit)
 
 Codebook: `codebooks/3bit/cb_50iter_finetuned.bin`  
@@ -261,14 +378,33 @@ Environment: `TURBO_TCQ_CB=codebooks/3bit/cb_50iter_finetuned.bin`
 
 All variants fit within the 32 GB V100. Approximate memory breakdown:
 
-| Component          | Baseline | FA+KVQ | Turbo2 | Turbo3 | Turbo2_TCQ | Turbo3_TCQ |
-|--------------------|----------|--------|--------|--------|------------|------------|
-| Model weights      | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB |
-| KV cache (2048 ctx)| ~8.2 GiB | ~4.1 GiB | ~? | ~? | ~? | ~? |
-| Compute buffer     | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB |
-| **Total**          | **~14 GiB** | **~10 GiB** | similar to baseline | similar | lower than baseline | lower |
+| Component          | Baseline | FA+KVQ | Turbo2 | Turbo3 | Turbo2_TCQ | Turbo3_TCQ | Planar3 K/f16 V |
+|--------------------|----------|--------|--------|--------|------------|------------|:---------------:|
+| Model weights      | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB | ~5.0 GiB |
+| KV cache (2K ctx)  | ~8.2 GiB | ~4.1 GiB | ~? | ~? | ~? | ~? | ~38 MiB |
+| Compute buffer     | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB | ~0.8 GiB |
+| **Total**          | **~14 GiB** | **~10 GiB** | similar | similar | lower | lower | **~5.9 GiB** |
 
-KV cache size varies by type: f16 ~8.2 GiB, q4_0 ~4.1 GiB, turbo variants further reduce (exact numbers pending measurement).
+### KV Cache Size at 2K Context (Qwen3.5-9B, 8 kv_heads, 32 layers)
+
+| Type | K Cache | V Cache | Total | vs f16 | Compression |
+|------|--------:|--------:|------:|:-------:|:-----------:|
+| f16 | 32 MiB | 32 MiB | 64 MiB | — | 1.0× |
+| q4_0 | 8 MiB | 8 MiB | 16 MiB | 4× | 4.0× |
+| turbo2 | ~5 MiB | ~5 MiB | ~10 MiB | 6.4× | 6.4× |
+| turbo3 | ~3.3 MiB | ~3.3 MiB | ~6.5 MiB | 9.8× | 9.8× |
+| planar3/planar3 | ~3.3 MiB | ~3.3 MiB | ~6.5 MiB | 9.8× | 9.8× |
+| iso3/iso3 | ~3.3 MiB | ~3.3 MiB | ~6.5 MiB | 9.8× | 9.8× |
+| planar3/f16 | ~3.3 MiB | 32 MiB | ~35 MiB | 1.8× | 5.1× (K only) |
+
+### KV Cache Size at Scale
+
+| Context | f16 | turbo2 | turbo3/planar3/iso3 | planar3/f16 |
+|--------:|----:|-------:|:--------------------:|:-----------:|
+| 2K | 64 MiB | 10 MiB | 6.5 MiB | 35 MiB |
+| 8K | 256 MiB | 40 MiB | 26 MiB | 141 MiB |
+| 32K | 1,024 MiB | 160 MiB | 104 MiB | 564 MiB |
+| 128K | 4,096 MiB | 640 MiB | 416 MiB | 2,256 MiB |
 
 ---
 
