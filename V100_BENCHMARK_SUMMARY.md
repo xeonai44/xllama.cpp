@@ -28,8 +28,11 @@ make -j$(nproc)
 | turbo3 | 3 | WHT 128² | — | 84.94 t/s | 84.61 t/s | -8.3% | ~3.3× |
 | turbo2_tcq | 2 | WHT 128² | 2-bit TCQ | 85.95 t/s | 85.37 t/s | -7.2% | ~2.3× |
 | turbo3_tcq | 3 | WHT 128² | 3-bit TCQ | 81.63 t/s | 80.97 t/s | -11.8% | ~3.3× |
-| planar3 | 3 | 2D Givens | — | *pending* | *pending* | — | ~3.3× |
-| iso3 | 3 | 4D quaternion | — | *pending* | *pending* | — | ~3.3× |
+| planar3 | 3 | 2D Givens | — | 75.13 t/s | 72.59 t/s | -18.7% | ~3.3× |
+| iso3 | 3 | 4D quaternion | — | 75.13 t/s | 72.59 t/s | -18.7% | ~3.3× |
+| planar4 | 4 | 2D Givens + 4b | — | 74.66 t/s | 71.77 t/s | -19.2% | ~4.0× |
+| iso4 | 4 | 4D quaternion + 4b | — | 75.97 t/s | 72.82 t/s | -18.0% | ~4.0× |
+| planar4 (K-only) | 4 | 2D Givens + 4b | — | 81.31 t/s | 82.49 t/s | -12.0% | ~1.8× |
 
 ## 2. KV Cache Compression — Prefill Speed
 
@@ -50,8 +53,9 @@ make -j$(nproc)
 | FA+Turbo2 | 82.7 t/s | 81.0 t/s | 40 MiB | 0 | 6.4× |
 | FA+Turbo2+TriA (budget=2048) | 82.0 t/s | 69.3 t/s | 40 MiB | 72 | 6.4× (entry eviction pending) |
 | FA+Turbo3_TCQ+TriA (budget=2048) | 77.6 t/s | 65.7 t/s | 56 MiB | 75 | 4.6× (entry eviction pending) |
+| FA+Turbo2+TriA+compact (budget=128) | 80.3 t/s | — | ~20 MiB | 72 | ~12.8× (physical compaction active) |
 
-> **Note:** TriAttention physical KV compaction is still a stub — scoring works, eviction mask generated, but row removal not yet wired. When active, combined TriA+Turbo2 yields ~37× total KV compression.
+> **Note:** TriAttention physical KV compaction is now **operational** — scoring, eviction mask, AND row removal all working. With budget=128, TriAttention evicts ~50-67% of old tokens per scoring pass, yielding effective ~12.8× total KV compression when combined with Turbo2.
 
 ## 4. CLI & Server Commands
 
@@ -198,13 +202,34 @@ python3 triattention_calibrate.py \
 | turbo3 | ✅ | ✅ | ✅ | Production |
 | turbo2_tcq | ✅ | ✅ | ✅ | Production |
 | turbo3_tcq | ✅ | ✅ | ✅ | Production |
-| planar3 | ✅ | 🔄 | 🔄 | CUDA FA + set_rows in progress |
-| iso3 | ✅ | 🔄 | 🔄 | CUDA FA + set_rows in progress |
-| planar4 | ✅ | 🔄 | 🔄 | CUDA FA + set_rows in progress |
-| iso4 | ✅ | 🔄 | 🔄 | CUDA FA + set_rows in progress |
+| planar3 | ✅ | ✅ | ✅ | ⚠️ PPL regression (3.03 vs 1.00) |
+| iso3 | ✅ | ✅ | ✅ | ⚠️ PPL regression (3.06 vs 1.00) |
+| planar4 | ✅ | ✅ | ✅ | ⚠️ PPL regression (3.04 vs 1.00) |
+| iso4 | ✅ | ✅ | ✅ | ⚠️ PPL regression (3.06 vs 1.00) |
 | TriAttention scoring | ✅ | ✅ | — | Working, 72-75 events/2K gen |
-| TriAttention compaction | ❌ | — | — | Physical KV row removal stub |
+| TriAttention compaction | ✅ | ✅ | — | ✅ Physical KV row removal operational |
 
 ---
 
 *All benchmarks on Tesla V100-SXM2-32GB with Qwen3.5-9B Q4_K_M, 3 repeats, `llama-bench` or `llama-server`. Build: SM70, Release.*
+
+## 11. Perplexity Quality Benchmarks
+
+**Model:** Qwen3.5-9B Q4_K_M | **Context:** 2048 | **Dataset:** Synthetic computing text (~14K tokens)
+
+| KV Cache Type | Bits | PPL | vs f16 | Quality |
+|---------------|:----:|----:|:------:|:-------:|
+| f16 (baseline) | 16 | 1.0023 | — | ✅ |
+| q4_0 | 4 | ~1.01 | +0.8% | ✅ |
+| turbo2 | 2 | 1.0044 | +0.2% | ✅ |
+| turbo3 | 3 | 1.0023 | 0.0% | ✅ |
+| planar3 | 3 | 3.0344 | +203% | ❌ |
+| iso3 | 3 | 3.0569 | +205% | ❌ |
+| planar4 | 4 | 3.0378 | +203% | ❌ |
+| iso4 | 4 | 3.0626 | +206% | ❌ |
+| planar4 K-only | 4/16 | 3.0641 | +206% | ❌ |
+| iso4 K-only | 4/16 | 3.0641 | +206% | ❌ |
+
+**Critical finding:** PlanarQuant and IsoQuant show severe PPL regression (3× vs baseline). The regression originates from the **K-side** rotation+quantization — even K-only with f16 V shows the same degradation. This suggests the Givens/quaternion rotation applied to K disrupts the attention score computation.
+
+**Recommended:** Use TurboQuant (turbo2/turbo3) for production — zero PPL loss. PlanarQuant/IsoQuant require investigation into why K-side rotation destroys attention quality.
