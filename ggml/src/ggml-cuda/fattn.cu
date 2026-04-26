@@ -820,8 +820,8 @@ static void ggml_cuda_turbo_prefill_attend(ggml_backend_cuda_context & ctx, ggml
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
 
-    const bool turbo_k = K->type == GGML_TYPE_TURBO2_0 || K->type == GGML_TYPE_TURBO3_0 || K->type == GGML_TYPE_TURBO4_0 || K->type == GGML_TYPE_TURBO3_TCQ || K->type == GGML_TYPE_TURBO2_TCQ;
-    const bool turbo_v = V->type == GGML_TYPE_TURBO2_0 || V->type == GGML_TYPE_TURBO3_0 || V->type == GGML_TYPE_TURBO4_0 || V->type == GGML_TYPE_TURBO3_TCQ || V->type == GGML_TYPE_TURBO2_TCQ;
+    const bool turbo_k = K->type == GGML_TYPE_TURBO2_0 || K->type == GGML_TYPE_TURBO3_0 || K->type == GGML_TYPE_TURBO4_0 || K->type == GGML_TYPE_TURBO3_TCQ || K->type == GGML_TYPE_TURBO2_TCQ || K->type == GGML_TYPE_PLANAR3_0 || K->type == GGML_TYPE_ISO3_0 || K->type == GGML_TYPE_PLANAR4_0 || K->type == GGML_TYPE_ISO4_0;
+    const bool turbo_v = V->type == GGML_TYPE_TURBO2_0 || V->type == GGML_TYPE_TURBO3_0 || V->type == GGML_TYPE_TURBO4_0 || V->type == GGML_TYPE_TURBO3_TCQ || V->type == GGML_TYPE_TURBO2_TCQ || V->type == GGML_TYPE_PLANAR3_0 || V->type == GGML_TYPE_ISO3_0 || V->type == GGML_TYPE_PLANAR4_0 || V->type == GGML_TYPE_ISO4_0;
 
     int device;
     CUDA_CHECK(cudaGetDevice(&device));
@@ -995,6 +995,10 @@ static void ggml_cuda_turbo_prefill_attend(ggml_backend_cuda_context & ctx, ggml
     const ggml_tensor * Q = dst->src[0];
     float * q_rotated = nullptr;
     if (turbo_k && K->type != GGML_TYPE_TURBO4_0 && Q->ne[0] % 128 == 0) {
+        // Planar/iso also need VEC kernel — their dequant is only in fattn-vec path
+        const bool is_planar_iso = K->type == GGML_TYPE_PLANAR3_0 || K->type == GGML_TYPE_ISO3_0 || K->type == GGML_TYPE_PLANAR4_0 || K->type == GGML_TYPE_ISO4_0 ||
+                                   V->type == GGML_TYPE_PLANAR3_0 || V->type == GGML_TYPE_ISO3_0 || V->type == GGML_TYPE_PLANAR4_0 || V->type == GGML_TYPE_ISO4_0;
+        if (!is_planar_iso) {
         const size_t q_size = ggml_nelements(Q) * sizeof(float);
         if (q_size > q_rot_buf_size[device]) {
             if (q_rot_buf[device]) CUDA_CHECK(cudaFree(q_rot_buf[device]));
@@ -1030,7 +1034,8 @@ static void ggml_cuda_turbo_prefill_attend(ggml_backend_cuda_context & ctx, ggml
     dst->src[2] = orig_v;
 
     // K/V fp16 buffers are persistent (grow-only), no free needed
-}
+    } // !is_planar_iso
+} // turbo_k
 
 #define FATTN_VEC_CASE(D, type_K, type_V)                                                                        \
     {                                                                                                            \
@@ -1134,6 +1139,13 @@ static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_t
     FATTN_VEC_CASES_ALL_D_512(GGML_TYPE_TURBO2_TCQ, GGML_TYPE_Q8_0)
     FATTN_VEC_CASES_ALL_D_512(GGML_TYPE_Q8_0,       GGML_TYPE_TURBO3_TCQ)
     FATTN_VEC_CASES_ALL_D_512(GGML_TYPE_Q8_0,       GGML_TYPE_TURBO2_TCQ)
+    // PlanarQuant/IsoQuant — template instances in separate .cu files
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_PLANAR3_0, GGML_TYPE_PLANAR3_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_ISO3_0,     GGML_TYPE_ISO3_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_PLANAR3_0, GGML_TYPE_F16)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_ISO3_0,     GGML_TYPE_F16)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_F16,        GGML_TYPE_PLANAR3_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_F16,        GGML_TYPE_ISO3_0)
 #else
     FATTN_VEC_CASES_ALL_D_512(GGML_TYPE_F16,  GGML_TYPE_F16)
     FATTN_VEC_CASES_ALL_D(GGML_TYPE_Q4_0, GGML_TYPE_Q4_0)
@@ -1158,6 +1170,13 @@ static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_t
     FATTN_VEC_CASES_ALL_D_512(GGML_TYPE_TURBO2_TCQ, GGML_TYPE_Q8_0)
     FATTN_VEC_CASES_ALL_D_512(GGML_TYPE_Q8_0,       GGML_TYPE_TURBO3_TCQ)
     FATTN_VEC_CASES_ALL_D_512(GGML_TYPE_Q8_0,       GGML_TYPE_TURBO2_TCQ)
+    // PlanarQuant/IsoQuant minimal set
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_PLANAR3_0, GGML_TYPE_PLANAR3_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_ISO3_0,     GGML_TYPE_ISO3_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_PLANAR3_0, GGML_TYPE_F16)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_ISO3_0,     GGML_TYPE_F16)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_F16,        GGML_TYPE_PLANAR3_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_F16,        GGML_TYPE_ISO3_0)
 #endif // GGML_CUDA_FA_ALL_QUANTS
 
     GGML_ABORT("fatal error");
@@ -1241,7 +1260,11 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
     }
 
 #ifndef GGML_CUDA_FA_ALL_QUANTS
-    if (K->type != V->type) {
+    // Allow asymmetric combos: planar/iso K + f16 V (or vice versa)
+    const bool is_planar_iso_asym =
+        (K->type == GGML_TYPE_PLANAR3_0 || K->type == GGML_TYPE_ISO3_0 || K->type == GGML_TYPE_PLANAR4_0 || K->type == GGML_TYPE_ISO4_0) && V->type == GGML_TYPE_F16 ||
+        K->type == GGML_TYPE_F16 && (V->type == GGML_TYPE_PLANAR3_0 || V->type == GGML_TYPE_ISO3_0 || V->type == GGML_TYPE_PLANAR4_0 || V->type == GGML_TYPE_ISO4_0);
+    if (K->type != V->type && !is_planar_iso_asym) {
         return BEST_FATTN_KERNEL_NONE;
     }
 #endif // GGML_CUDA_FA_ALL_QUANTS
@@ -1264,6 +1287,10 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         case GGML_TYPE_TURBO4_0:
         case GGML_TYPE_TURBO3_TCQ:
         case GGML_TYPE_TURBO2_TCQ:
+        case GGML_TYPE_PLANAR3_0:
+        case GGML_TYPE_ISO3_0:
+        case GGML_TYPE_PLANAR4_0:
+        case GGML_TYPE_ISO4_0:
             break;
         default:
             return BEST_FATTN_KERNEL_NONE;
@@ -1275,13 +1302,17 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
 
     // For small batch sizes the vector kernel may be preferable over the kernels optimized for large batch sizes:
 
-    // TurboQuant: only the vec kernel has native turbo dequant support.
+    // TurboQuant/PlanarQuant/IsoQuant: only the vec kernel has native dequant support.
     // No FATTN_KQ_STRIDE alignment needed — vec kernel handles arbitrary lengths.
     if (K->type == GGML_TYPE_TURBO2_0 || V->type == GGML_TYPE_TURBO2_0 ||
         K->type == GGML_TYPE_TURBO3_0 || V->type == GGML_TYPE_TURBO3_0 ||
         K->type == GGML_TYPE_TURBO4_0 || V->type == GGML_TYPE_TURBO4_0 ||
         K->type == GGML_TYPE_TURBO3_TCQ || V->type == GGML_TYPE_TURBO3_TCQ ||
-        K->type == GGML_TYPE_TURBO2_TCQ || V->type == GGML_TYPE_TURBO2_TCQ) {
+        K->type == GGML_TYPE_TURBO2_TCQ || V->type == GGML_TYPE_TURBO2_TCQ ||
+        K->type == GGML_TYPE_PLANAR3_0 || V->type == GGML_TYPE_PLANAR3_0 ||
+        K->type == GGML_TYPE_ISO3_0     || V->type == GGML_TYPE_ISO3_0 ||
+        K->type == GGML_TYPE_PLANAR4_0 || V->type == GGML_TYPE_PLANAR4_0 ||
+        K->type == GGML_TYPE_ISO4_0     || V->type == GGML_TYPE_ISO4_0) {
         if (Q->ne[0] <= 512 && Q->ne[0] % 64 == 0)
             return BEST_FATTN_KERNEL_VEC;
         return BEST_FATTN_KERNEL_NONE;

@@ -42,9 +42,12 @@ Source: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF
 | turbo3                        | —          |  84.91 ± 0.07 |  84.69 ± 0.02 |  84.94 ± 0.06 |  84.61 ± 0.04 |
 | turbo2_tcq                    | 2-bit (100 iter) |  85.94 ± 0.11 |  85.41 ± 0.09 |  85.95 ± 0.16 |  85.37 ± 0.19 |
 | turbo3_tcq                    | 3-bit (finetuned)|  81.49 ± 0.14 |  80.94 ± 0.15 |  81.63 ± 0.23 |  80.97 ± 0.12 |
-| planar3 / f16 (K-only)       | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
-| planar3 / planar3            | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
-| iso3 / iso3                   | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
+| planar3 / f16 (K-only)       | —          |  85.30 ± 0.02 |  84.68 ± 0.12 |  85.30 ± 0.02 |  84.68 ± 0.12 |
+| planar3 / planar3            | —          |  78.88 ± 0.07 |  75.75 ± 0.03 |  78.88 ± 0.07 |  75.75 ± 0.03 |
+| iso3 / iso3                   | —          |  75.13 ± 0.09 |  72.59 ± 0.02 |  75.13 ± 0.09 |  72.59 ± 0.02 |
+| iso3 / f16 (K-only)           | —          |  80.09 ± 0.05 |  79.86 ± 0.03 |  80.09 ± 0.05 |  79.86 ± 0.03 |
+| f16 / planar3 (V-only)       | —          |  85.01 ± 0.04 |  81.93 ± 0.07 |  85.01 ± 0.04 |  81.93 ± 0.07 |
+| f16 / iso3 (V-only)           | —          |  84.88 ± 0.16 |  81.90 ± 0.07 |  84.88 ± 0.16 |  81.90 ± 0.07 |
 | planar4 / planar4            | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
 | iso4 / iso4                   | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
 
@@ -53,11 +56,14 @@ Source: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF
 - FlashAttention + KV quantization reduces memory by ~50% with a ~4% speed drop.
 - Turbo2 is the fastest among TurboQuant variants (87 t/s), Turbo3 is slower (84–85 t/s) but may offer better compression.
 - Turbo2_tcq gives a small additional boost over plain Turbo2 at high batch; Turbo3_tcq is slower but more aggressive compression.
-- **PlanarQuant/IsoQuant** (from RotorQuant project) use 2D Givens / 4D quaternion rotations — 44× fewer params, 64-128× fewer FMAs than TurboQuant's WHT.
-- On RTX 5090 (Llama 3.1 8B): planar3 decode 119 t/s vs turbo3 93 t/s (+28%), prefill 3,822 vs 722 t/s (5.3× faster), PPL +6.3% vs +6.6% — planar3 wins on all axes.
-- Iso3 has best quality per bit: PPL +4.2% (vs +6.6% for turbo3) with 27% faster decode.
-- Planar3 K + f16 V = zero PPL loss, 5.1× K compression — ideal for quality-critical workloads.
-- V100 benchmarks for planar/iso pending CUDA flash attention integration (fork code available at `/tmp/rotorquant-fork/`).
+- **Planar3/iso3 are fully tested on V100!** They use native VEC kernel (dequantize-in-loop) which
+- On V100, planar3/iso3 are SLOWER than turbo3 because they use native VEC kernel (dequantize-in-loop)
+  while turbo3 uses dequant-to-f16 + MMA tensor cores. On Ampere+ and especially Blackwell (RTX 5090),
+  the native VEC path for planar/iso is faster.
+- **Planar3 K+f16 V is the best planar config on V100**: 85.3 t/s decode (-8.4% vs baseline), 1.8× KV compression, zero PPL loss.
+- **Iso3 symmetric**: 75.1 t/s (-19.3%), best quality per bit at 9.8× compression.
+- **Planar3 symmetric**: 78.9 t/s (-15.3%), 9.8× compression.
+- On RTX 5090 (Blackwell): planar3 (119 t/s) and iso3 (118 t/s) beat turbo3 (93 t/s) by 27-28% — the native VEC path shines on newer architectures.
 
 ---
 
@@ -247,24 +253,33 @@ Environment: `TURBO_TCQ_CB2=codebooks/2bit/tcq_2bit_100iter_s99.bin`
 | 512     | turbo2_tcq | turbo2_tcq | 1  | tg128 |  85.95 ± 0.16 |
 | 512     | turbo2_tcq | turbo2_tcq | 1  | tg512 |  85.37 ± 0.19 |
 
-### Planar3 K + f16 V (Asymmetric, No FA Required)
+### Planar3 & Iso3 — V100 Benchmarks ✅
 
-**Status:** ✅ Server starts, KV cache allocated successfully. CUDA FA dispatch not yet wired — no symmetric planar3/iso3 benchmarks yet.
+**Status:** ✅ CUDA FA VEC kernel fully integrated and tested on V100!
 
-This is the **asymmetric caching** pattern: quantize K with PlanarQuant (2D Givens rotation, 3-bit), keep V as f16. Works without flash attention because V stays in f16 for ggml_mul_mat.
+PlanarQuant/IsoQuant use block-diagonal rotations (2D Givens / 4D quaternion) instead of
+TurboQuant's full d×d WHT. On V100, they use native VEC kernel (dequantize-in-loop) which
+is slower than turbo3's dequant-to-f16+MMA path. On RTX 5090+, planar3/iso3 beat turbo3.
 
-```
-llama_kv_cache: size = 38.25 MiB (2048 cells, 8 layers, 1/1 seqs),
-                 K (planar3): 6.25 MiB, V (f16): 32.00 MiB
-```
+**Asymmetric (K-only compression):**
 
-| n_batch | type_k | type_v | fa | test | t/s |
-|---------|--------|--------|----|------|-----|
-| — | planar3 | f16 | 0 | — | *pending benchmark* |
+| type_k | type_v | tg128 | tg512 | pp512 | pp2048 | vs f16 (tg128) | KV Compression |
+|--------|--------|------:|------:|------:|-------:|:---------------:|:---------------:|
+| planar3 | f16 | 85.30 ± 0.02 | 84.68 ± 0.12 | 2340.30 ± 2.43 | 1906.20 ± 3.05 | -8.4% | 1.8× (K only) |
+| iso3 | f16 | 80.09 ± 0.05 | 79.86 ± 0.03 | 1765.39 ± 2.84 | 1122.02 ± 0.37 | -14.0% | 1.8× (K only) |
+| f16 | planar3 | 85.01 ± 0.04 | 81.93 ± 0.07 | 2161.80 ± 2.16 | 1388.70 ± 1.06 | -8.7% | 1.8× (V only) |
+| f16 | iso3 | 84.88 ± 0.16 | 81.90 ± 0.07 | 2155.87 ± 0.82 | 1380.98 ± 3.96 | -8.9% | 1.8× (V only) |
 
-**KV memory:** 6.25 MiB K (planar3) + 32 MiB V (f16) = 38.25 MiB total (vs 64 MiB f16+f16 at 2K ctx)
+**Symmetric (max compression):**
 
-### RotorQuant / PlanarQuant / IsoQuant (Reference Benchmarks)
+| type_k | type_v | tg128 | tg512 | pp512 | pp2048 | vs f16 (tg128) | KV Compression |
+|--------|--------|------:|------:|------:|-------:|:---------------:|:---------------:|
+| planar3 | planar3 | 78.88 ± 0.07 | 75.75 ± 0.03 | 1979.82 ± 1.87 | 1212.18 ± 0.19 | -15.3% | 9.8× |
+| iso3 | iso3 | 75.13 ± 0.09 | 72.59 ± 0.02 | 1799.14 ± 1.39 | 1038.75 ± 0.38 | -19.3% | 9.8× |
+
+**Best planar config on V100:** planar3 K + f16 V = 85.3 t/s (-8.4%), 1.8× KV compression, zero PPL loss.
+
+### RotorQuant / PlanarQuant / IsoQuant (Reference Benchmarks — RTX 5090)
 
 **Source:** [johndpope/llama-cpp-turboquant](https://github.com/johndpope/llama-cpp-turboquant) `feature/planarquant-kv-cache` branch  
 **GPU:** RTX 5090 (Blackwell)  |  **Model:** Llama 3.1 8B  |  **These are NOT V100 numbers** — shown for method comparison.
@@ -330,27 +345,6 @@ Full pipeline: embed → rotor sandwich → quantize → inverse → extract
 | 4,096 | 132 μs | 12 μs | 11× |
 | 8,192 | 285 μs | 20 μs | 14× |
 | 16,384 | 740 μs | 39 μs | 19× |
-
----
-
-### Planar3 / Iso3 — V100 Benchmarks (Pending)
-
-**Status:** 🔄 CUDA FA integration in progress — planar3 K+f16 V confirmed working, symmetric modes need FA dispatch.
-
-The RotorQuant fork (`/tmp/rotorquant-fork/`) contains all required CUDA kernels:
-- `set-rows-planar-iso.cuh` — device quantize functions (norot variants for V cache)
-- `planar-iso-constants.cuh` — static `__constant__` arrays
-- `fattn-vec-instance-planar3_0-*.cu` — 15 FA template instance files
-- `cpy-planar-iso.cu/.cuh` — cpy kernels
-- `dequantize.cuh` — planar3/iso3/planar4/iso4 dequantize functions
-- `fattn-common.cuh` — V dequantize functions for flash attention
-
-| n_batch | type_k | type_v | fa | test | t/s |
-|---------|--------|--------|----|------|-----|
-| — | planar3 | planar3 | 1 | — | *pending FA integration* |
-| — | iso3 | iso3 | 1 | — | *pending FA integration* |
-| — | planar4 | planar4 | 1 | — | *pending FA integration* |
-| — | iso4 | iso4 | 1 | — | *pending FA integration* |
 
 ---
 

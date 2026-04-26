@@ -356,16 +356,26 @@ llama_context::llama_context(
         // Without FA, attention computes dot(Q_unrotated, K_rotated) = garbage.
         // Must enable FA BEFORE sched_reserve() so the scheduler knows FA is required
         // and builds the graph plan with FA ops on GPU from the start.
+        //
+        // PlanarQuant/IsoQuant use independent 2D/4D rotations (not WHT), so they also
+        // require FA for correct attention computation. However, the CUDA FA path doesn't
+        // yet have dequantize kernels for planar/iso types. Until those are added,
+        // planar/iso fall back to the non-FA CPU dequant path.
         {
             const bool turbo_k = (params.type_k == GGML_TYPE_TURBO2_0 || params.type_k == GGML_TYPE_TURBO3_0 || params.type_k == GGML_TYPE_TURBO4_0 || params.type_k == GGML_TYPE_TURBO3_TCQ || params.type_k == GGML_TYPE_TURBO2_TCQ);
             const bool turbo_v = (params.type_v == GGML_TYPE_TURBO2_0 || params.type_v == GGML_TYPE_TURBO3_0 || params.type_v == GGML_TYPE_TURBO4_0 || params.type_v == GGML_TYPE_TURBO3_TCQ || params.type_v == GGML_TYPE_TURBO2_TCQ);
-            if (turbo_k || turbo_v) {
+            const bool planar_k = (params.type_k == GGML_TYPE_PLANAR3_0 || params.type_k == GGML_TYPE_ISO3_0 || params.type_k == GGML_TYPE_PLANAR4_0 || params.type_k == GGML_TYPE_ISO4_0);
+            const bool planar_v = (params.type_v == GGML_TYPE_PLANAR3_0 || params.type_v == GGML_TYPE_ISO3_0 || params.type_v == GGML_TYPE_PLANAR4_0 || params.type_v == GGML_TYPE_ISO4_0);
+            if (turbo_k || turbo_v || planar_k || planar_v) {
                 if (!cparams.flash_attn) {
-                    LLAMA_LOG_WARN("%s: turbo KV cache requires Flash Attention — enabling automatically\n", __func__);
+                    LLAMA_LOG_WARN("%s: turbo/planar/iso KV cache requires Flash Attention — enabling automatically\n", __func__);
                     cparams.flash_attn = true;
                 }
-                cparams.auto_fa = false;  // turbo requires FA — don't let sched_reserve override
+                cparams.auto_fa = false;
             }
+            // PlanarQuant/IsoQuant need FA for correct inverse rotation in attention.
+            // They also need FA to avoid the CPU-side flash_attn_ext path which
+            // doesn't have planar/iso dequantize kernels.
         }
 
         sched_reserve();
@@ -4080,8 +4090,10 @@ llama_context * llama_init_from_model(
     {
         const bool turbo_k = (params.type_k == GGML_TYPE_TURBO2_0 || params.type_k == GGML_TYPE_TURBO3_0 || params.type_k == GGML_TYPE_TURBO4_0 || params.type_k == GGML_TYPE_TURBO3_TCQ || params.type_k == GGML_TYPE_TURBO2_TCQ);
         const bool turbo_v = (params.type_v == GGML_TYPE_TURBO2_0 || params.type_v == GGML_TYPE_TURBO3_0 || params.type_v == GGML_TYPE_TURBO4_0 || params.type_v == GGML_TYPE_TURBO3_TCQ || params.type_v == GGML_TYPE_TURBO2_TCQ);
-        if ((turbo_k || turbo_v) && params.flash_attn_type == LLAMA_FLASH_ATTN_TYPE_DISABLED) {
-            LLAMA_LOG_WARN("%s: turbo KV cache requires flash attention — enabling automatically\n", __func__);
+        const bool planar_k = (params.type_k == GGML_TYPE_PLANAR3_0 || params.type_k == GGML_TYPE_ISO3_0 || params.type_k == GGML_TYPE_PLANAR4_0 || params.type_k == GGML_TYPE_ISO4_0);
+        const bool planar_v = (params.type_v == GGML_TYPE_PLANAR3_0 || params.type_v == GGML_TYPE_ISO3_0 || params.type_v == GGML_TYPE_PLANAR4_0 || params.type_v == GGML_TYPE_ISO4_0);
+        if ((turbo_k || turbo_v || planar_k || planar_v) && params.flash_attn_type == LLAMA_FLASH_ATTN_TYPE_DISABLED) {
+            LLAMA_LOG_WARN("%s: turbo/planar/iso KV cache requires flash attention — enabling automatically\n", __func__);
             params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
         }
     }

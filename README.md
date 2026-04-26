@@ -210,11 +210,14 @@ llama-server -m model.gguf -ngl 99 -fa 1 -ctk planar3 -ctv turbo3 --port 8080
 | Type | Rotation | Group Size | FMAs (d=128) | Params | Status |
 |------|----------|-----------|-------------|--------|--------|
 | TurboQuant | WHT butterfly | 128 | 16,384 | 16,384 | ✅ V100 tested |
-| PlanarQuant | 2D Givens | 2 | 256 | 128 | ✅ K+f16 V tested |
-| IsoQuant | 4D quaternion | 4 | 512 | 128 | 🔄 CUDA FA pending |
+| PlanarQuant | 2D Givens | 2 | 256 | 128 | ✅ V100 tested |
+| IsoQuant | 4D quaternion | 4 | 512 | 128 | ✅ V100 tested |
 | RotorQuant (Cl(3,0)) | 3D rotor sandwich | 3 | ~2,400 | 372 | Research only (Triton) |
 
-**V100 confirmed:** Planar3 K + f16 V starts successfully — 6.25 MiB K + 32 MiB V at 2K context. Symmetric planar3/iso3 need CUDA FA dispatch integration (fork code available at `/tmp/rotorquant-fork/`).
+**V100 tested:** Planar3 K+f16 V (85.3 t/s), planar3 symmetric (78.9 t/s), iso3 symmetric (75.1 t/s).
+
+On V100, planar3/iso3 use native VEC kernel (dequant-in-loop) which is slower than turbo3's dequant-to-f16+MMA path.
+On RTX 5090 (Blackwell), planar3 (119 t/s) and iso3 (118 t/s) beat turbo3 (93 t/s) by 27-28%.
 
 ---
 

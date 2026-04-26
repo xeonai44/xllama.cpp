@@ -326,6 +326,32 @@ typedef struct {
 } block_turbo4_0;                       // 66 bytes total
 static_assert(sizeof(block_turbo4_0) == sizeof(ggml_half) + QK_TURBO4/2, "wrong turbo4_0 block size/padding");
 
+// PlanarQuant 3-bit: 2D Givens rotation + Lloyd-Max (RotorQuant/ParaMind2025)
+// Same block layout as turbo3_0 (2-bit indices + 1-bit signs + norm)
+#define QK_PLANAR3 128
+typedef struct {
+    ggml_half  norm;                        //  2 bytes: L2 norm for rescaling
+    uint8_t    qs[QK_PLANAR3 / 4];         // 32 bytes: lower 2-bit indices
+    uint8_t    signs[QK_PLANAR3 / 8];       // 16 bytes: upper 1-bit of 3-bit index
+} block_planar3_0;                          // 50 bytes total
+static_assert(sizeof(block_planar3_0) == sizeof(ggml_half) + QK_PLANAR3/4 + QK_PLANAR3/8, "wrong planar3_0 block size/padding");
+
+// IsoQuant 3-bit: quaternion 4D rotation + Lloyd-Max (RotorQuant/ParaMind2025)
+// Same block layout as planar3_0
+#define QK_ISO3 128
+typedef struct {
+    ggml_half  norm;                        //  2 bytes: L2 norm for rescaling
+    uint8_t    qs[QK_ISO3 / 4];             // 32 bytes: lower 2-bit indices
+    uint8_t    signs[QK_ISO3 / 8];           // 16 bytes: upper 1-bit of 3-bit index
+} block_iso3_0;                              // 50 bytes total
+static_assert(sizeof(block_iso3_0) == sizeof(ggml_half) + QK_ISO3/4 + QK_ISO3/8, "wrong iso3_0 block size/padding");
+
+// PlanarQuant 4-bit and IsoQuant 4-bit: reuse turbo4_0 block layout
+#define QK_PLANAR4 128
+#define QK_ISO4 128
+typedef block_turbo4_0 block_planar4_0;
+typedef block_turbo4_0 block_iso4_0;
+
 //
 // Super-block quantization structures
 //
