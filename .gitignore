@@ -147,3 +147,4 @@ poetry.toml
 # emscripten
 a.out.*
 models/
+data/
