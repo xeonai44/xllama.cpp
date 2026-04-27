@@ -48,8 +48,8 @@ Source: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF
 | iso3 / f16 (K-only)           | —          |  80.09 ± 0.05 |  79.86 ± 0.03 |  80.09 ± 0.05 |  79.86 ± 0.03 |
 | f16 / planar3 (V-only)       | —          |  85.01 ± 0.04 |  81.93 ± 0.07 |  85.01 ± 0.04 |  81.93 ± 0.07 |
 | f16 / iso3 (V-only)           | —          |  84.88 ± 0.16 |  81.90 ± 0.07 |  84.88 ± 0.16 |  81.90 ± 0.07 |
-| planar4 / planar4            | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
-| iso4 / iso4                   | —          |  *pending*  |  *pending*  |  *pending*  |  *pending*  |
+| planar4 / planar4            | —          |  74.7 ± 0.0 |  71.8 ± 0.0 |  *pending*  |  *pending*  |
+| iso4 / iso4                   | —          |  76.0 ± 0.0 |  72.8 ± 0.0 |  *pending*  |  *pending*  |
 
 **Observations:**
 - Baseline token generation is ~92 t/s, matching upstream expectations for this model on V100.
