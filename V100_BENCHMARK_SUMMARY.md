@@ -30,9 +30,9 @@ make -j$(nproc)
 | turbo3_tcq | 3 | WHT 128² | 3-bit TCQ | 81.63 t/s | 80.97 t/s | -11.8% | ~3.3× |
 | planar3 | 3 | 2D Givens | — | 75.13 t/s | 72.59 t/s | -18.7% | ~3.3× |
 | iso3 | 3 | 4D quaternion | — | 75.13 t/s | 72.59 t/s | -18.7% | ~3.3× |
-| planar4 | 4 | 2D Givens + 4b | — | 74.66 t/s | 71.77 t/s | -19.2% | ~4.0× |
-| iso4 | 4 | 4D quaternion + 4b | — | 75.97 t/s | 72.82 t/s | -18.0% | ~4.0× |
-| planar4 (K-only) | 4 | 2D Givens + 4b | — | 81.31 t/s | 82.49 t/s | -12.0% | ~1.8× |
+| planar4 | 4 | 2D Givens + 4b | — | 75.20 ± 0.21 | 72.28 ± 0.27 | -19.2% | ~4.0× |
+| iso4 | 4 | 4D quaternion + 4b | — | 73.59 ± 0.21 | 70.19 ± 0.32 | -21.8% | ~4.0× |
+| planar4 (K-only) | 4 | 2D Givens + 4b | — | 81.03 ± 0.06 | 80.54 ± 0.30 | -12.6% | ~1.8× |
 
 ## 2. KV Cache Compression — Prefill Speed
 
