@@ -48,6 +48,9 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 | f16 K/iso3 V | f16 | iso3 | 84.88 | 81.90 | 2156 | 1381 | -9% | 1.8× | V-only quality |
 | planar3/planar3 | planar3 | planar3 | 78.88 | 75.75 | 1980 | 1212 | -15% | 9.8× | Max compression |
 | iso3/iso3 | iso3 | iso3 | 75.13 | 72.59 | 1799 | 1039 | -19% | 9.8× | Best PPL/compression |
+| **planar4/planar4** | **planar4** | **planar4** | **75.20 ± 0.21** | **72.28 ± 0.27** | **1799.95 ± 2.63** | **1050.46 ± 1.29** | **-21%** | **4.0×** | **Newer, 2D Givens+4b** |
+| **iso4/iso4** | **iso4** | **iso4** | **73.59 ± 0.21** | **70.19 ± 0.32** | **1655.38 ± 6.06** | **915.08 ± 0.07** | **-24%** | **4.0×** | **Newer, 4D quaternion+4b** |
+| **planar4 K/f16 V** | **planar4** | **f16** | **81.03 ± 0.06** | **80.54 ± 0.30** | **2246.71 ± 4.55** | **1776.88 ± 0.87** | **-13%** | **1.8×** | **Zero PPL loss, K-only, newer** |
 
 > All numbers are tokens/sec ± stddev (see [TEST_RESULTS_V100.md](TEST_RESULTS_V100.md) for full stats).
 
