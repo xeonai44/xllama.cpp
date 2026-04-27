@@ -43,14 +43,14 @@ Source: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF
 | turbo2_tcq                    | 2-bit (100 iter) |  85.94 ± 0.11 |  85.41 ± 0.09 |  85.95 ± 0.16 |  85.37 ± 0.19 |
 | turbo3_tcq                    | 3-bit (finetuned)|  81.49 ± 0.14 |  80.94 ± 0.15 |  81.63 ± 0.23 |  80.97 ± 0.12 |
 | planar3 / f16 (K-only)       | —          |  85.30 ± 0.02 |  84.68 ± 0.12 |  85.30 ± 0.02 |  84.68 ± 0.12 |
-| planar4 / f16 (K-only)       | —          |  81.3 ± 0.0 |  82.5 ± 0.0 |  *pending*  |  *pending*  |
+| planar4 / f16 (K-only)       | —          |  81.3 ± 0.0 |  82.5 ± 0.0 |  81.03 ± 0.06 |  80.54 ± 0.30 |
 | planar3 / planar3            | —          |  78.88 ± 0.07 |  75.75 ± 0.03 |  78.88 ± 0.07 |  75.75 ± 0.03 |
 | iso3 / iso3                   | —          |  75.13 ± 0.09 |  72.59 ± 0.02 |  75.13 ± 0.09 |  72.59 ± 0.02 |
 | iso3 / f16 (K-only)           | —          |  80.09 ± 0.05 |  79.86 ± 0.03 |  80.09 ± 0.05 |  79.86 ± 0.03 |
 | f16 / planar3 (V-only)       | —          |  85.01 ± 0.04 |  81.93 ± 0.07 |  85.01 ± 0.04 |  81.93 ± 0.07 |
 | f16 / iso3 (V-only)           | —          |  84.88 ± 0.16 |  81.90 ± 0.07 |  84.88 ± 0.16 |  81.90 ± 0.07 |
-| planar4 / planar4            | —          |  74.7 ± 0.0 |  71.8 ± 0.0 |  *pending*  |  *pending*  |
-| iso4 / iso4                   | —          |  76.0 ± 0.0 |  72.8 ± 0.0 |  *pending*  |  *pending*  |
+| planar4 / planar4            | —          |  74.7 ± 0.0 |  71.8 ± 0.0 |  75.20 ± 0.21 |  72.28 ± 0.27 |
+| iso4 / iso4                   | —          |  76.0 ± 0.0 |  72.8 ± 0.0 |  73.59 ± 0.21 |  70.19 ± 0.32 |
 
 **Observations:**
 - Baseline token generation is ~92 t/s, matching upstream expectations for this model on V100.
