@@ -51,6 +51,9 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 | **planar4/planar4** | **planar4** | **planar4** | **75.20 ± 0.21** | **72.28 ± 0.27** | **1799.95 ± 2.63** | **1050.46 ± 1.29** | **-21%** | **4.0×** | **Newer, 2D Givens+4b** |
 | **iso4/iso4** | **iso4** | **iso4** | **73.59 ± 0.21** | **70.19 ± 0.32** | **1655.38 ± 6.06** | **915.08 ± 0.07** | **-24%** | **4.0×** | **Newer, 4D quaternion+4b** |
 | **planar4 K/f16 V** | **planar4** | **f16** | **81.03 ± 0.06** | **80.54 ± 0.30** | **2246.71 ± 4.55** | **1776.88 ± 0.87** | **-13%** | **1.8×** | **Zero PPL loss, K-only, newer** |
+| planar4/turbo2 | planar4 | turbo2 | 81.91 | 81.49 | 2201 | 1735 | -12% | 5.3× | Higher compression than turbo2 |
+| planar3/turbo3 | planar3 | turbo3 | 81.04 | 80.94 | 2306 | 1879 | -13% | 5.3× | Higher compression than turbo3 |
+| iso4/turbo2 | iso4 | turbo2 | 79.84 | 78.42 | 1953 | 1411 | -16% | 5.3× | Higher compression than turbo2, lower speed |
 
 > All numbers are tokens/sec ± stddev (see [TEST_RESULTS_V100.md](TEST_RESULTS_V100.md) for full stats).
 
@@ -62,6 +65,7 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 - **On V100**, planar3/iso3 are slower than turbo3 because they use the native VEC kernel (dequantize-in-loop) while turbo3 dequants to f16 + MMA tensor cores
 - **On RTX 5090** (Blackwell), planar3 (119 t/s) and iso3 (118 t/s) beat turbo3 (93 t/s) by 27-28%
 - **Asymmetric KV** (planar4/turbo2, planar3/turbo3, iso4/turbo2) now supported with flash attention on CPU and GPU. Use `-ctk planar4 -ctv turbo2` for zero PPL loss in K-only quantization.
+- **planar4/turbo2** and **planar3/turbo3** achieve 5.3× KV compression with 12–13% decode speed loss and 19–20% prefill loss vs f16. **iso4/turbo2** gives similar compression with ~16% decode and ~36% prefill loss.
 
 ### TriAttention + TurboQuant (llama-server, 8K context)
 
