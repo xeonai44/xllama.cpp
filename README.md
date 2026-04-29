@@ -61,6 +61,7 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 - **Iso3 symmetric** has the best quality per bit (PPL +4.2% vs turbo3's +6.6%) at 9.8× compression
 - **On V100**, planar3/iso3 are slower than turbo3 because they use the native VEC kernel (dequantize-in-loop) while turbo3 dequants to f16 + MMA tensor cores
 - **On RTX 5090** (Blackwell), planar3 (119 t/s) and iso3 (118 t/s) beat turbo3 (93 t/s) by 27-28%
+- **Asymmetric KV** (planar4/turbo2, planar3/turbo3, iso4/turbo2) now supported with flash attention on CPU and GPU. Use `-ctk planar4 -ctv turbo2` for zero PPL loss in K-only quantization.
 
 ### TriAttention + TurboQuant (llama-server, 8K context)
 

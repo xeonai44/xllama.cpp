@@ -6256,6 +6256,55 @@ struct test_flash_attn_ext : public test_case {
     }
 };
 
+// Asymmetric KV flash attention test
+struct test_flash_attn_asymmetric : public test_case {
+    const int64_t hs; // head size
+    const int64_t nh; // num heads
+    const int64_t kv; // kv size
+    const int64_t nb; // batch size
+
+    const bool mask; // use mask
+
+    const float max_bias; // ALiBi
+    const float softcap;  // Gemma-2
+
+    const ggml_type type_K;
+    const ggml_type type_V;
+
+    std::string vars() override {
+        return VARS_TO_STR9(hs, nh, kv, nb, mask, max_bias, softcap, type_K, type_V);
+    }
+
+    double max_nmse_err() override {
+        return 5e-4;
+    }
+
+    test_flash_attn_asymmetric(int64_t hs = 128, int64_t nh = 32, int64_t kv = 96, int64_t nb = 8,
+                               bool mask = true, float max_bias = 0.0f, float softcap = 0.0f,
+                               ggml_type type_K = GGML_TYPE_F16, ggml_type type_V = GGML_TYPE_F16)
+        : hs(hs), nh(nh), kv(kv), nb(nb), mask(mask), max_bias(max_bias), softcap(softcap), type_K(type_K), type_V(type_V) {}
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        const int64_t hs_padded = GGML_PAD(hs, ggml_blck_size(type_K));
+        ggml_tensor * q = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, hs_padded, nb, nh, 1);
+        ggml_tensor * k = ggml_new_tensor_4d(ctx, type_K,       hs_padded, kv, nh, 1);
+        ggml_tensor * v = ggml_new_tensor_4d(ctx, type_V,       hs_padded, kv, nh, 1);
+        ggml_tensor * m = mask ? ggml_new_tensor_4d(ctx, GGML_TYPE_F16, kv, nb, 1, 1) : nullptr;
+        ggml_tensor * out = ggml_flash_attn_ext(ctx, q, k, v, m, 1.0f/sqrtf(hs), max_bias, softcap);
+        return out;
+    }
+
+    void initialize_tensors(ggml_context * ctx) override {
+        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != NULL; t = ggml_get_next_tensor(ctx, t)) {
+            if (strcmp(t->name, "m") == 0) {
+                init_tensor_kq_mask(t);
+            } else {
+                init_tensor_uniform(t);
+            }
+        }
+    }
+};
+
 // GGML_OP_CROSS_ENTROPY_LOSS
 struct test_cross_entropy_loss : public test_case {
     const ggml_type type;
@@ -8855,6 +8904,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
             }
         }
     }
+
+    // Asymmetric KV flash attention tests
+    test_cases.emplace_back(new test_flash_attn_asymmetric(128, 32, 96, 8, true, 0.0f, 0.0f, GGML_TYPE_PLANAR4_0, GGML_TYPE_TURBO2_0));
+    test_cases.emplace_back(new test_flash_attn_asymmetric(128, 32, 96, 8, false, 0.0f, 0.0f, GGML_TYPE_PLANAR4_0, GGML_TYPE_TURBO2_0));
+    test_cases.emplace_back(new test_flash_attn_asymmetric(128, 32, 96, 8, true, 0.0f, 0.0f, GGML_TYPE_PLANAR3_0, GGML_TYPE_TURBO3_0));
+    test_cases.emplace_back(new test_flash_attn_asymmetric(128, 32, 96, 8, true, 0.0f, 0.0f, GGML_TYPE_ISO4_0, GGML_TYPE_TURBO2_0));
+    test_cases.emplace_back(new test_flash_attn_asymmetric(128, 32, 96, 8, true, 8.0f, 0.0f, GGML_TYPE_PLANAR4_0, GGML_TYPE_TURBO2_0));
 
     for (int col : {8192, 16384, 32768, 65536, 131072, 262144, 524288}) {
         for (int rows : {1, 4, 16}){

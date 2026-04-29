@@ -1267,10 +1267,13 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
     }
 
 #ifndef GGML_CUDA_FA_ALL_QUANTS
-    // Allow asymmetric combos: planar/iso K + f16 V (or vice versa)
-    const bool is_planar_iso_asym =
-        (K->type == GGML_TYPE_PLANAR3_0 || K->type == GGML_TYPE_ISO3_0 || K->type == GGML_TYPE_PLANAR4_0 || K->type == GGML_TYPE_ISO4_0) && V->type == GGML_TYPE_F16 ||
-        K->type == GGML_TYPE_F16 && (V->type == GGML_TYPE_PLANAR3_0 || V->type == GGML_TYPE_ISO3_0 || V->type == GGML_TYPE_PLANAR4_0 || V->type == GGML_TYPE_ISO4_0);
+    // Allow asymmetric combos: planar/iso K + (f16 or turbo*) V, or vice versa
+    const bool is_planar_K = K->type == GGML_TYPE_PLANAR3_0 || K->type == GGML_TYPE_ISO3_0 || K->type == GGML_TYPE_PLANAR4_0 || K->type == GGML_TYPE_ISO4_0;
+    const bool is_planar_V = V->type == GGML_TYPE_PLANAR3_0 || V->type == GGML_TYPE_ISO3_0 || V->type == GGML_TYPE_PLANAR4_0 || V->type == GGML_TYPE_ISO4_0;
+    const bool is_turbo_K = K->type == GGML_TYPE_TURBO2_0 || K->type == GGML_TYPE_TURBO3_0 || K->type == GGML_TYPE_TURBO4_0 || K->type == GGML_TYPE_TURBO3_TCQ || K->type == GGML_TYPE_TURBO2_TCQ;
+    const bool is_turbo_V = V->type == GGML_TYPE_TURBO2_0 || V->type == GGML_TYPE_TURBO3_0 || V->type == GGML_TYPE_TURBO4_0 || V->type == GGML_TYPE_TURBO3_TCQ || V->type == GGML_TYPE_TURBO2_TCQ;
+    const bool is_planar_iso_asym = (is_planar_K && (V->type == GGML_TYPE_F16 || is_turbo_V)) ||
+                                     (is_planar_V && (K->type == GGML_TYPE_F16 || is_turbo_K));
     if (K->type != V->type && !is_planar_iso_asym) {
         return BEST_FATTN_KERNEL_NONE;
     }

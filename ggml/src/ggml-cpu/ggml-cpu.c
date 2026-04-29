@@ -7,6 +7,7 @@
 #include "ggml-cpu-impl.h"
 #include "ggml-impl.h"
 #include "quants.h"
+#include "ggml-quants.h"
 #include "ggml-threading.h"
 #include "unary-ops.h"
 #include "binary-ops.h"
@@ -203,6 +204,100 @@ typedef pthread_t ggml_thread_t;
 #include <mach/mach.h>
 #include <TargetConditionals.h>
 #endif
+
+// Asymmetric KV support: vec_dot fallback for planar/iso types
+
+static void ggml_vec_dot_planar3_0(int n, float *s, size_t bs, const void *x, size_t bx, const void *y, size_t by, int nrc) {
+    GGML_ASSERT(nrc == 1);
+    const block_planar3_0 * blocks = (const block_planar3_0 *)x;
+    const ggml_fp16_t * yp = (const ggml_fp16_t *)y;
+    float sum = 0.0f;
+    const int qk = QK_PLANAR3;
+    const char * ptr = (const char *)x;
+    int offset_idx = 0;
+    while (n > 0) {
+        int chunk = n < qk ? n : qk;
+        const block_planar3_0 * block = (const block_planar3_0 *)ptr;
+        float tmp[QK_PLANAR3];
+        dequantize_row_planar3_0(block, tmp, chunk);
+        for (int i = 0; i < chunk; i++) {
+            sum += tmp[i] * ggml_fp16_to_fp32(yp[offset_idx + i]);
+        }
+        offset_idx += chunk;
+        n -= chunk;
+        ptr += sizeof(block_planar3_0);
+    }
+    s[0] += sum;
+}
+
+static void ggml_vec_dot_iso3_0(int n, float *s, size_t bs, const void *x, size_t bx, const void *y, size_t by, int nrc) {
+    GGML_ASSERT(nrc == 1);
+    const block_iso3_0 * blocks = (const block_iso3_0 *)x;
+    const ggml_fp16_t * yp = (const ggml_fp16_t *)y;
+    float sum = 0.0f;
+    const int qk = QK_ISO3;
+    const char * ptr = (const char *)x;
+    int offset_idx = 0;
+    while (n > 0) {
+        int chunk = n < qk ? n : qk;
+        const block_iso3_0 * block = (const block_iso3_0 *)ptr;
+        float tmp[QK_ISO3];
+        dequantize_row_iso3_0(block, tmp, chunk);
+        for (int i = 0; i < chunk; i++) {
+            sum += tmp[i] * ggml_fp16_to_fp32(yp[offset_idx + i]);
+        }
+        offset_idx += chunk;
+        n -= chunk;
+        ptr += sizeof(block_iso3_0);
+    }
+    s[0] += sum;
+}
+
+static void ggml_vec_dot_planar4_0(int n, float *s, size_t bs, const void *x, size_t bx, const void *y, size_t by, int nrc) {
+    GGML_ASSERT(nrc == 1);
+    const block_turbo4_0 * blocks = (const block_turbo4_0 *)x;
+    const ggml_fp16_t * yp = (const ggml_fp16_t *)y;
+    float sum = 0.0f;
+    const int qk = QK_PLANAR4;
+    const char * ptr = (const char *)x;
+    int offset_idx = 0;
+    while (n > 0) {
+        int chunk = n < qk ? n : qk;
+        const block_turbo4_0 * block = (const block_turbo4_0 *)ptr;
+        float tmp[QK_PLANAR4];
+        dequantize_row_planar4_0(block, tmp, chunk);
+        for (int i = 0; i < chunk; i++) {
+            sum += tmp[i] * ggml_fp16_to_fp32(yp[offset_idx + i]);
+        }
+        offset_idx += chunk;
+        n -= chunk;
+        ptr += sizeof(block_turbo4_0);
+    }
+    s[0] += sum;
+}
+
+static void ggml_vec_dot_iso4_0(int n, float *s, size_t bs, const void *x, size_t bx, const void *y, size_t by, int nrc) {
+    GGML_ASSERT(nrc == 1);
+    const block_turbo4_0 * blocks = (const block_turbo4_0 *)x;
+    const ggml_fp16_t * yp = (const ggml_fp16_t *)y;
+    float sum = 0.0f;
+    const int qk = QK_ISO4;
+    const char * ptr = (const char *)x;
+    int offset_idx = 0;
+    while (n > 0) {
+        int chunk = n < qk ? n : qk;
+        const block_turbo4_0 * block = (const block_turbo4_0 *)ptr;
+        float tmp[QK_ISO4];
+        dequantize_row_iso4_0(block, tmp, chunk);
+        for (int i = 0; i < chunk; i++) {
+            sum += tmp[i] * ggml_fp16_to_fp32(yp[offset_idx + i]);
+        }
+        offset_idx += chunk;
+        n -= chunk;
+        ptr += sizeof(block_turbo4_0);
+    }
+    s[0] += sum;
+}
 
 static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
     [GGML_TYPE_F32] = {
@@ -407,6 +502,30 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
         .vec_dot                  = NULL,
         .vec_dot_type             = GGML_TYPE_F32,
         .nrows                    = 1,
+    },
+    [GGML_TYPE_PLANAR3_0] = {
+        .from_float = (ggml_from_float_t) quantize_row_planar3_0_ref,
+        .vec_dot = (ggml_vec_dot_t) ggml_vec_dot_planar3_0,
+        .vec_dot_type = GGML_TYPE_F16,
+        .nrows = 1,
+    },
+    [GGML_TYPE_ISO3_0] = {
+        .from_float = (ggml_from_float_t) quantize_row_iso3_0_ref,
+        .vec_dot = (ggml_vec_dot_t) ggml_vec_dot_iso3_0,
+        .vec_dot_type = GGML_TYPE_F16,
+        .nrows = 1,
+    },
+    [GGML_TYPE_PLANAR4_0] = {
+        .from_float = (ggml_from_float_t) quantize_row_planar4_0_ref,
+        .vec_dot = (ggml_vec_dot_t) ggml_vec_dot_planar4_0,
+        .vec_dot_type = GGML_TYPE_F16,
+        .nrows = 1,
+    },
+    [GGML_TYPE_ISO4_0] = {
+        .from_float = (ggml_from_float_t) quantize_row_iso4_0_ref,
+        .vec_dot = (ggml_vec_dot_t) ggml_vec_dot_iso4_0,
+        .vec_dot_type = GGML_TYPE_F16,
+        .nrows = 1,
     },
     [GGML_TYPE_I32] = {
         .from_float               = (ggml_from_float_t) ggml_cpu_fp32_to_i32,
