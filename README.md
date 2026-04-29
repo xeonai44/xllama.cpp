@@ -63,8 +63,7 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 - **Planar3 K + f16 V** matches turbo3 speed (85.3 t/s) but with zero PPL loss — ideal for quality-critical workloads
 - **Iso3 symmetric** has the best quality per bit (PPL +4.2% vs turbo3's +6.6%) at 9.8× compression
 - **On V100**, planar3/iso3 are slower than turbo3 because they use the native VEC kernel (dequantize-in-loop) while turbo3 dequants to f16 + MMA tensor cores
-- **On RTX 5090** (Blackwell), planar3 (119 t/s) and iso3 (118 t/s) beat turbo3 (93 t/s) by 27-28%
-- **Asymmetric KV** (planar4/turbo2, planar3/turbo3, iso4/turbo2) now supported with flash attention on CPU and GPU. Use `-ctk planar4 -ctv turbo2` for zero PPL loss in K-only quantization.
+- **Asymmetric KV** (planar4/turbo2, planar3/turbo3, iso4/turbo2) now supported with flash attention on GPU. Use `-ctk planar4 -ctv turbo2` for zero PPL loss in K-only quantization.
 - **planar4/turbo2** and **planar3/turbo3** achieve 5.3× KV compression with 12–13% decode speed loss and 19–20% prefill loss vs f16. **iso4/turbo2** gives similar compression with ~16% decode and ~36% prefill loss.
 
 ### TriAttention + TurboQuant (llama-server, 8K context)
@@ -75,112 +74,10 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 | FA+Turbo2 | 82.7 t/s | 81.0 t/s | 40 MiB | 0 |
 | FA+Turbo2+TriA (budget=2048) | 82.0 t/s | 69.3 t/s | 40 MiB | 72 |
 | FA+Turbo3_TCQ+TriA (budget=2048) | 77.6 t/s | 65.7 t/s | 56 MiB | 75 |
+| FA+planar4/turbo2+TriA (budget=2048) | TBD | TBD | TBD | - |
 
 **TriAttention adds ~14% overhead** (CPU-side scoring). Physical KV compaction pending — when active, combined TriA+Turbo2 yields ~37× total KV compression.
 
-### PlanarQuant & IsoQuant — RTX 5090 Reference (RotorQuant Fork)
-
-> **GPU:** RTX 5090 | **Model:** Llama 3.1 8B | **NOT V100** — shown for method comparison.
-
-#### Symmetric 3-bit KV Cache (K=V, 10.3× compression)
-
-| Config | Decode t/s | Prefill t/s | PPL (wiki-2) | vs FP16 (6.63) | Decode vs Turbo3 |
-|--------|----------:|----------:|:------------:|:---------------:|:----------------:|
-| f16/f16 | 140 | 6,156 | 6.63 | baseline | — |
-| **iso3/iso3** | **118** | **3,397** | **6.91** | **+4.2%** | **+27%** |
-| **planar3/planar3** | **119** | **3,822** | **7.05** | **+6.3%** | **+28%** |
-| turbo3/turbo3 | 93 | 722 | 7.07 | +6.6% | baseline |
-
-🚀 **Planar3: 28% faster decode, 5.3× faster prefill, same PPL as Turbo3.**
-🚀 **Iso3: 27% faster decode, 4.7× faster prefill, better PPL than Turbo3.**
-
-#### Asymmetric K-only (zero PPL loss, 5.1× K compression)
-
-| Config | Decode t/s | PPL (wiki-2) | vs FP16 | K Compression |
-|--------|----------:|:------------:|:-------:|:-------------:|
-| **planar3/f16** | **134** | **~6.63** | **~0%** | **5.1×** |
-
-#### RotorQuant Fused CUDA Kernel Speed (RTX PRO 4000)
-
-| n_vectors | TurboQuant | RotorQuant CUDA | Speedup |
-|----------:|----------:|----------------:|:-------:|
-| 1,024 | 69 μs | 6 μs | 11× |
-| 4,096 | 132 μs | 12 μs | 11× |
-| 8,192 | 285 μs | 20 μs | 14× |
-| 16,384 | 740 μs | 39 μs | 19× |
-
-#### KV Cache Memory at Scale (Llama 3.1 8B, 36 layers)
-
-| Context | FP16 KV | 3-bit Compressed | Saved | Enables on V100 (32GB)? |
-|--------:|--------:|:-----------------:|------:|:----------------------:|
-| 8K | 288 MB | 28 MB | 260 MB | ✅ |
-| 32K | 1,152 MB | 112 MB | 1,040 MB | ✅ |
-| 128K | 4,608 MB | 447 MB | 4,161 MB | ✅ |
-| 128K FP16 | 4,608 MB | — | — | ❌ OOM |
-
-**128K context on V100 is only possible with 3-bit KV compression.**
-
-### TriAttention + TurboQuant (llama-server, 8K context)
-
-| Config | 512 tok gen | 2048 tok gen | KV Size | TriA Events |
-|--------|-------------|--------------|---------|-------------|
-| Baseline f16 | 88.4 t/s | 88.1 t/s | 256 MiB | 0 |
-| FA+Turbo2 | 82.7 t/s | 81.0 t/s | 40 MiB | 0 |
-| FA+Turbo2+TriA (budget=2048) | 82.0 t/s | 69.3 t/s | 40 MiB | 72 |
-| FA+Turbo3_TCQ+TriA (budget=2048) | 77.6 t/s | 65.7 t/s | 56 MiB | 75 |
-
-**TriAttention adds ~14% overhead** (CPU-side scoring for custom quant types). Physical KV compaction pending.
-
-### PlanarQuant & IsoQuant — RotorQuant Benchmarks
-
-> **Reference benchmarks** from [johndpope/llama-cpp-turboquant](https://github.com/johndpope/llama-cpp-turboquant) `feature/planarquant-kv-cache` branch.
-> **GPU:** RTX 5090 | **Model:** Llama 3.1 8B | **NOT V100 numbers** — shown for method comparison. V100 numbers pending CUDA FA integration.
-
-#### Symmetric 3-bit KV Cache (K=V, 10.3× compression)
-
-| Config | Decode t/s | Prefill t/s | PPL (wiki-2) | vs FP16 (6.63) | Decode vs Turbo3 |
-|--------|----------:|----------:|:------------:|:---------------:|:----------------:|
-| f16/f16 | 140 | 6,156 | 6.63 | baseline | — |
-| **iso3/iso3** | **118** | **3,397** | **6.91** | **+4.2%** | **+27%** |
-| **planar3/planar3** | **119** | **3,822** | **7.05** | **+6.3%** | **+28%** |
-| turbo3/turbo3 | 93 | 722 | 7.07 | +6.6% | baseline |
-
-🚀 **Planar3: 28% faster decode, 5.3× faster prefill, same PPL as Turbo3.**
-🚀 **Iso3: 27% faster decode, 4.7× faster prefill, better PPL than Turbo3.**
-
-#### Asymmetric K-only (zero PPL loss, 5.1× K compression)
-
-| Config | Decode t/s | PPL (wiki-2) | vs FP16 | K Compression |
-|--------|----------:|:------------:|:-------:|:-------------:|
-| **planar3/f16** | **134** | **~6.63** | **~0%** | **5.1×** |
-
-Free compression — quantize K only, V stays f16.
-
-#### RotorQuant Fused CUDA Kernel Speed (RTX PRO 4000)
-
-Full pipeline: embed → rotation → quantize → inverse rotation → extract (d=128, 3-bit)
-
-| n_vectors | TurboQuant | RotorQuant CUDA | Speedup |
-|----------:|----------:|----------------:|:-------:|
-| 1,024 | 69 μs | 6 μs | 11× |
-| 4,096 | 132 μs | 12 μs | 11× |
-| 8,192 | 285 μs | 20 μs | 14× |
-| 16,384 | 740 μs | 39 μs | 19× |
-
-#### KV Cache Memory at Scale (Llama 3.1 8B, 36 layers)
-
-| Context | FP16 KV | 3-bit Compressed | Saved | Enables on V100 (32GB)? |
-|--------:|--------:|:-----------------:|------:|:----------------------:|
-| 8K | 288 MB | 28 MB | 260 MB | ✅ |
-| 32K | 1,152 MB | 112 MB | 1,040 MB | ✅ |
-| 128K | 4,608 MB | 447 MB | 4,161 MB | ✅ |
-| 128K FP16 | 4,608 MB | — | — | ❌ OOM |
-
-**128K context on V100 is only possible with 3-bit KV compression.**
-
----
-
-## KV Cache Compression Methods
 
 ### TurboQuant (Google ICLR 2026)
 
