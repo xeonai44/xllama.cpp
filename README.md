@@ -74,7 +74,7 @@ TRIA_STATS_PATH=stats/qwen35_9b.bin TRIA_BUDGET_TOKENS=2048 \
 | FA+Turbo2 | 82.7 t/s | 81.0 t/s | 40 MiB | 0 |
 | FA+Turbo2+TriA (budget=2048) | 82.0 t/s | 69.3 t/s | 40 MiB | 72 |
 | FA+Turbo3_TCQ+TriA (budget=2048) | 77.6 t/s | 65.7 t/s | 56 MiB | 75 |
-| FA+planar4/turbo2+TriA (budget=2048) | TBD | TBD | TBD | - |
+| FA+planar4/turbo2+TriA (budget=2048) | 80.3 t/s | 69.3 t/s | 48 MiB | - |
 
 **TriAttention adds ~14% overhead** (CPU-side scoring). Physical KV compaction pending — when active, combined TriA+Turbo2 yields ~37× total KV compression.
 
