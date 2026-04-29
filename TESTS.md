@@ -1,10 +1,25 @@
 # TurboQuant Plus Testing & Benchmark Plan
 
-## Current Status (2026-04-18)
+## Current Status (2026-04-29)
 
-- **Phase 1:** CPU code compiled successfully into `libggml.so`.
-- **Unit Tests:** Not yet implemented.
-- **Benchmarks:** Not yet run.
+- **Phase 1:** CPU code compiled; datatype support added for planar/iso in CPU backend.
+- **Unit Tests:** Implemented in `test-backend-ops.cpp`; both support and perf tests for asymmetric FlashAttention.
+- **Benchmarks:** Initial GPU perf results gathered (see below).
+
+## Actual Test Results (2026-04-29)
+
+**Test**: `./test-backend-ops -b CUDA0 support`
+- All asymmetric combinations (planar4/turbo2, planar3/turbo3, iso4/turbo2) now report `SUPPORTED` (previously skipped or crashed).
+
+**Test**: `./test-backend-ops -b CUDA0 perf -p "type_K=planar4.*type_V=turbo2|type_K=planar3.*type_V=turbo3|type_K=iso4.*type_V=turbo2"`
+Results (Tesla V100):
+- planar4/turbo2 (mask=1): 65.59 µs/run, 8.37 GB/s
+- planar3/turbo3 (mask=1): 49.72 µs/run, 11.04 GB/s
+- iso4/turbo2 (mask=1): 100.27 µs/run, 5.47 GB/s
+
+No crashes or NaNs observed.
+
+*Note:* CPU backend supports these combos via new `vec_dot` implementations, but only GPU results were collected as requested.
 
 ## Testing Strategy
 
