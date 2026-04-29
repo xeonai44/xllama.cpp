@@ -1,4 +1,5 @@
 # xllama.cpp — Optimized LLM Inference for V100
+![ganzo](https://github.com/xeonai44/xllama.cpp/xllama_banner_orange_v2)
 
 > **Experimental fork of [llama.cpp](https://github.com/ggml-org/llama.cpp) via [spiritbuun/buun-llama-cpp](https://github.com/spiritbuun/buun-llama-cpp)** with TurboQuant, TriAttention, PlanarQuant, and IsoQuant KV cache compression.
 
