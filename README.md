@@ -1,3 +1,5 @@
+
+
 # xllama.cpp — Optimized LLM Inference for V100
 ![ganzo](https://github.com/xeonai44/xllama.cpp/blob/main/xllama_banner_orange_v2.png)
 
@@ -7,7 +9,7 @@
 
 ```bash
 # Build for V100 (SM70)
-cd build && CUDACXX=/usr/local/cuda/bin/nvcc cmake .. \
+mkdir -p build && cd build && CUDACXX=/usr/local/cuda/bin/nvcc cmake .. \
   -DGGML_CUDA=ON \
   -DCMAKE_CUDA_ARCHITECTURES=70 \
   -DGGML_CUDA_FORCE_MMQ=OFF \
