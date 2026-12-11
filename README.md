@@ -3,6 +3,9 @@
 
 > **Experimental fork of [llama.cpp](https://github.com/ggml-org/llama.cpp) via [spiritbuun/buun-llama-cpp](https://github.com/spiritbuun/buun-llama-cpp)** with TurboQuant, TriAttention, PlanarQuant, and IsoQuant KV cache compression.
 
+![Tesla V100 32GB](https://offer.alibaba.com/cps/t5te01hi?bm=cps&src=saf&productId=1601706242725)
+
+
 ## Quick Start
 
 ```bash
